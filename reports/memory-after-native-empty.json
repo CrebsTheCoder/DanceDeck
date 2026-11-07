@@ -1,0 +1,128 @@
+{
+  "label": "native-empty",
+  "rootPid": 15304,
+  "samples": 5,
+  "intervalMilliseconds": 1000,
+  "rows": [
+    {
+      "sample": 0,
+      "time": "2026-11-07T13:43:46.1556664+00:00",
+      "pid": 15304,
+      "parentPid": 18076,
+      "role": "Native renderer",
+      "source": null,
+      "privateWorkingSetMB": 5.93,
+      "workingSetMB": 34.9,
+      "privateCommitMB": 9.44,
+      "cpuSeconds": 0.171875
+    },
+    {
+      "sample": 0,
+      "time": "2026-11-07T13:43:46.1556664+00:00",
+      "pid": 19032,
+      "parentPid": 15304,
+      "role": "conhost.exe",
+      "source": null,
+      "privateWorkingSetMB": 1.1,
+      "workingSetMB": 8.71,
+      "privateCommitMB": 1.58,
+      "cpuSeconds": 0.015625
+    },
+    {
+      "sample": 1,
+      "time": "2026-11-07T13:43:47.3987881+00:00",
+      "pid": 15304,
+      "parentPid": 18076,
+      "role": "Native renderer",
+      "source": null,
+      "privateWorkingSetMB": 5.93,
+      "workingSetMB": 34.93,
+      "privateCommitMB": 9.44,
+      "cpuSeconds": 0.171875
+    },
+    {
+      "sample": 1,
+      "time": "2026-11-07T13:43:47.3987881+00:00",
+      "pid": 19032,
+      "parentPid": 15304,
+      "role": "conhost.exe",
+      "source": null,
+      "privateWorkingSetMB": 1.1,
+      "workingSetMB": 8.71,
+      "privateCommitMB": 1.58,
+      "cpuSeconds": 0.015625
+    },
+    {
+      "sample": 2,
+      "time": "2026-11-07T13:43:48.6372691+00:00",
+      "pid": 15304,
+      "parentPid": 18076,
+      "role": "Native renderer",
+      "source": null,
+      "privateWorkingSetMB": 5.94,
+      "workingSetMB": 34.94,
+      "privateCommitMB": 9.44,
+      "cpuSeconds": 0.171875
+    },
+    {
+      "sample": 2,
+      "time": "2026-11-07T13:43:48.6372691+00:00",
+      "pid": 19032,
+      "parentPid": 15304,
+      "role": "conhost.exe",
+      "source": null,
+      "privateWorkingSetMB": 1.1,
+      "workingSetMB": 8.71,
+      "privateCommitMB": 1.58,
+      "cpuSeconds": 0.015625
+    },
+    {
+      "sample": 3,
+      "time": "2026-11-07T13:43:49.8819992+00:00",
+      "pid": 15304,
+      "parentPid": 18076,
+      "role": "Native renderer",
+      "source": null,
+      "privateWorkingSetMB": 5.94,
+      "workingSetMB": 34.95,
+      "privateCommitMB": 9.44,
+      "cpuSeconds": 0.171875
+    },
+    {
+      "sample": 3,
+      "time": "2026-11-07T13:43:49.8819992+00:00",
+      "pid": 19032,
+      "parentPid": 15304,
+      "role": "conhost.exe",
+      "source": null,
+      "privateWorkingSetMB": 1.1,
+      "workingSetMB": 8.71,
+      "privateCommitMB": 1.58,
+      "cpuSeconds": 0.015625
+    },
+    {
+      "sample": 4,
+      "time": "2026-11-07T13:43:51.0847416+00:00",
+      "pid": 15304,
+      "parentPid": 18076,
+      "role": "Native renderer",
+      "source": null,
+      "privateWorkingSetMB": 5.94,
+      "workingSetMB": 34.95,
+      "privateCommitMB": 9.44,
+      "cpuSeconds": 0.171875
+    },
+    {
+      "sample": 4,
+      "time": "2026-11-07T13:43:51.0847416+00:00",
+      "pid": 19032,
+      "parentPid": 15304,
+      "role": "conhost.exe",
+      "source": null,
+      "privateWorkingSetMB": 1.1,
+      "workingSetMB": 8.71,
+      "privateCommitMB": 1.58,
+      "cpuSeconds": 0.015625
+    }
+  ]
+}

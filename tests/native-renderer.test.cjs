@@ -42,3 +42,12 @@ test('hiding the library aborts preview work and removes queued preview futures'
   await assert.rejects(preview, /Preview paused/);
   release(); await running;
 });
+
+// Desktop startup must not wait for a whole-animation transcode again.
+test('desktop opens original animation directly without a preparation pass', () => {
+  const fs = require('node:fs');
+  const source = fs.readFileSync(require('node:path').join(__dirname, '../main.js'), 'utf8');
+  const spawn = source.slice(source.indexOf('async function spawnDancer'), source.indexOf("ipcMain.handle('spawn'"));
+  assert.match(spawn, /nativeRenderer\.create\(token, assets\.get\(id\), bounds\)/);
+  assert.doesNotMatch(spawn, /mediaCache\.(?:nativePlayback|playback)/);
+});

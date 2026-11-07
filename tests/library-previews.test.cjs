@@ -21,12 +21,12 @@ test('visible library cards animate automatically within a budget and stop in th
   vm.runInContext(helpers, context);
   vm.runInContext(`for(let i=0;i<9;i++) players.set({title:''},{item:{id:String(i)},visible:true}); refreshPreviews();`, context);
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(created, 8); assert.equal(destroyed, 0);
+  assert.equal(created, 2); assert.equal(destroyed, 0);
   vm.runInContext('players.values().next().value.visible=false; refreshPreviews();', context);
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(created, 9); assert.equal(destroyed, 1);
+  assert.equal(created, 3); assert.equal(destroyed, 1);
   vm.runInContext('setLibraryPaused(true)', context);
-  assert.equal(destroyed, 9); assert.equal(vm.runInContext('players.size', context), 0);
+  assert.equal(destroyed, 3); assert.equal(vm.runInContext('players.size', context), 0);
   vm.runInContext('setLibraryPaused(false)', context); assert.equal(rendered, 1);
 });
 

@@ -68,11 +68,11 @@ class NativeDancer extends EventEmitter {
     return new Promise((resolve, reject) => {
       this.resolveReady = resolve; this.rejectReady = reject;
       this.readyTimer = setTimeout(() => { this.host.send({ op: 'close', id: this.id }); this.fail(new Error('The animation decoder did not produce a frame.')); }, 20000);
-      this.host.send({ op: 'add', id: this.id, file: this.file, hidden: process.env.DANCEDECK_NATIVE_TEST_HIDDEN === '1', ...this.host.toPixels(this.bounds) });
+      this.host.send({ op: 'add', id: this.id, file: this.file, timingFile: this.timingFile, hidden: process.env.DANCEDECK_NATIVE_TEST_HIDDEN === '1', ...this.host.toPixels(this.bounds) });
     });
   }
   receive(message) {
-    if (message.type === 'ready') { clearTimeout(this.readyTimer); this.hwnd = message.hwnd; this.backend = message.backend; this.nativeFPS = message.fps; this.nativeFrameCount = message.frameCount; this.resolveReady?.(message); }
+    if (message.type === 'ready') { clearTimeout(this.readyTimer); this.hwnd = message.hwnd; this.backend = message.backend; this.originalSize = Math.max(message.originalWidth || message.width, message.originalHeight || message.height); this.nativeFPS = message.fps; this.nativeFrameCount = message.frameCount; this.resolveReady?.(message); }
     else if (message.type === 'bounds') { this.bounds = this.host.toDips(message); this.emit('move'); this.emit('moved', message.final === true); }
     else if (message.type === 'menu') this.emit('menu');
     else if (message.type === 'stats' || message.type === 'capture') this.emit(message.type, message);

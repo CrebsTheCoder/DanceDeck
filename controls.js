@@ -3,7 +3,10 @@ function paint(state) {
   if (!state) return;
   $('name').textContent = state.name; $('name').title = state.name;
   $('format').textContent = `${state.format} / ${state.synced ? 'SYNCED' : 'INDEPENDENT'}`;
-  $('size').value = state.size; if (document.activeElement !== $('sizeValue')) $('sizeValue').value = state.size;
+  const original = state.originalSize || 260;
+  const percent = state.size / original * 100;
+  for (const id of ['size', 'sizeValue']) { $(id).min = 80 / original * 100; $(id).max = 5000 / original * 100; $(id).step = 'any'; }
+  $('size').value = percent; if (document.activeElement !== $('sizeValue')) $('sizeValue').value = Math.round(percent * 100) / 100;
   $('fps').value = state.fps || 30; $('fps').disabled = state.fps === 0;
   if (document.activeElement !== $('fpsValue')) $('fpsValue').value = state.fps || 30;
   $('opacity').value = Math.round(state.opacity * 100);
@@ -26,7 +29,7 @@ for (const name of ['size', 'fps', 'opacity']) {
   const commit = () => {
     let value = input.valueAsNumber;
     if (!Number.isFinite(value)) value = Number($(name).value);
-    value = Math.max(Number(input.min), Math.min(Number(input.max), Math.round(value)));
+    value = Math.max(Number(input.min), Math.min(Number(input.max), name === 'size' ? value : Math.round(value)));
     input.value = value; $(name).value = value; action(name, name === 'opacity' ? value / 100 : value);
   };
   input.onchange = commit;

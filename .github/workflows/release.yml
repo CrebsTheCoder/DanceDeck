@@ -1,0 +1,109 @@
+name: Windows release
+
+on:
+  push:
+    tags:
+      - '**'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Build Windows x64 downloads
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          architecture: x64
+          cache: npm
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Publishing uses --no-restore, so restore both projects on a fresh runner.
+      - name: Restore native renderer
+        run: dotnet restore native/DanceDeck.Renderer.csproj -r win-x64
+
+      - name: Restore desktop host
+        run: dotnet restore desktop/DanceDeck.Desktop.csproj -r win-x64
+
+      - name: Check JavaScript
+        run: npm run check
+
+      - name: Test application logic
+        run: npm test
+
+      - name: Build desktop app
+        run: npm run build:desktop
+
+      - name: Test native clock and geometry
+        run: |
+          & ./native/publish/DanceDeck.Renderer.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Native self-test failed.' }
+
+      - name: Install NSIS
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}/NSIS/makensis.exe")) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NSIS installation failed.' }
+          }
+
+      - name: Build installer
+        run: ./build-installer.ps1
+
+      - name: Package portable app
+        run: |
+          # Include the signed runtime setup for PCs without WebView2 installed.
+          Copy-Item -LiteralPath installer/MicrosoftEdgeWebview2Setup.exe -Destination build-webview2/
+          @'
+          Extract this entire ZIP, then run Dance Deck.exe.
+          Keep all files and folders together.
+          If Microsoft Edge WebView2 Runtime is missing, run MicrosoftEdgeWebview2Setup.exe first (requires internet).
+          No Dance Deck installation is required. Preferences are saved in %APPDATA%/Dance Deck.
+          '@ | Set-Content -LiteralPath build-webview2/PORTABLE.txt
+          Compress-Archive -Path build-webview2/* -DestinationPath releases/Dance-Deck-Portable-win-x64.zip
+          Move-Item -LiteralPath 'releases/Dance Deck Setup.exe' -Destination releases/Dance-Deck-Setup-win-x64.exe
+          Get-ChildItem releases -File | Get-FileHash -Algorithm SHA256 |
+            ForEach-Object { '{0}  {1}' -f $_.Hash.ToLowerInvariant(), (Split-Path $_.Path -Leaf) } |
+            Set-Content -LiteralPath releases/SHA256SUMS.txt
+
+      - name: Save release downloads
+        uses: actions/upload-artifact@v7
+        with:
+          name: Dance-Deck-Windows-x64
+          path: releases/*
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$env:RELEASE_TAG" --json id *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create "$env:RELEASE_TAG" --verify-tag --title "$env:RELEASE_TAG" --generate-notes
+            if ($LASTEXITCODE -ne 0) { throw 'Could not create the GitHub release.' }
+          }
+          $downloads = (Get-ChildItem -LiteralPath releases -File).FullName
+          gh release upload "$env:RELEASE_TAG" @downloads --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Could not upload release downloads.' }

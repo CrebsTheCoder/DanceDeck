@@ -34,7 +34,7 @@ static class Host
     {
         try {
             Marshal.ThrowExceptionForHR(Win.SetCurrentProcessExplicitAppUserModelID("com.dancedeck.desktop"));
-            if (args.Length > 0 && args[0] == "--self-test") { FrameGeometry.SelfTest(); AnimationClock.SelfTest(); return 0; }
+            if (args.Length > 0 && args[0] == "--self-test") { FrameBuffer.SelfTest(); FrameGeometry.SelfTest(); AnimationClock.SelfTest(); return 0; }
             if (args.Length > 0 && args[0] == "--input-target") return InputRoutingTest.Target();
             if (args.Length > 1 && args[0] == "--input-test") return InputRoutingTest.Run(args[1]);
             Console.InputEncoding = System.Text.Encoding.UTF8; Console.OutputEncoding = new System.Text.UTF8Encoding(false);
@@ -78,7 +78,7 @@ static class Host
         }
         if (op == "add") {
             if (Dancers.Count >= 16) throw new InvalidOperationException("The stage is full.");
-            var dancer = new Dancer(id, Str(j, "file"), (int)Num(j, "x"), (int)Num(j, "y"), (int)Num(j, "width", 325), (int)Num(j, "height", 325), Bool(j, "hidden"));
+            var dancer = new Dancer(id, Str(j, "file"), (int)Num(j, "x"), (int)Num(j, "y"), (int)Num(j, "width", 325), (int)Num(j, "height", 325), Bool(j, "hidden"), Str(j, "timingFile"));
             Dancers.Add(id, dancer); return;
         }
         if (!Dancers.TryGetValue(id, out var d)) return;
@@ -95,7 +95,7 @@ static class Host
             case "beat": d.SetBeat(Bool(j, "enabled"), Num(j, "drive", .8)); break;
             case "timeline": d.SetTimeline(Bool(j, "enabled"), Num(j, "epoch"), Num(j, "fps", 30)); break;
             case "capture": d.CapturePath = Str(j, "file"); d.Dirty = true; break;
-            case "stats": Emit(new { type = "stats", id, shared = d.Shared, frame = d.Current?.Index, clock = d.ClockPosition, rate = d.EffectiveRate, rendered = d.Rendered, decoded = d.Decode.Decoded, retainedFrames = d.Decode.Frames.Reader.Count + (d.Current == null ? 0 : 1), width = d.Current?.Width, height = d.Current?.Height, backend = d.Backend, memory = Process.GetCurrentProcess().PrivateMemorySize64, decoderMemory = d.Decode.Memory, outputWidth = d.WindowWidth, outputHeight = d.WindowHeight }); break;
+            case "stats": Emit(new { type = "stats", id, shared = d.Shared, frame = d.Current?.Index, clock = d.ClockPosition, rate = d.EffectiveRate, rendered = d.Rendered, decoded = d.Decode.Decoded, retainedFrames = d.Decode.Frames.Reader.Count + (d.Current == null ? 0 : 1), width = d.Current?.Width, height = d.Current?.Height, backend = d.Backend, memory = Process.GetCurrentProcess().PrivateMemorySize64, frameStorageBytes = FrameBuffer.ActiveBytes, managedHeapBytes = GC.GetTotalMemory(false), gcCommittedBytes = GC.GetGCMemoryInfo().TotalCommittedBytes, allocatedBytes = GC.GetTotalAllocatedBytes(), pooledFrameBytes = d.Decode.PooledBytes, frameAllocatedBytes = d.Decode.FrameAllocatedBytes, frameAllocations = d.Decode.FrameAllocations, frameReuses = d.Decode.FrameReuses, frameDiscards = d.Decode.FrameDiscards, decoderMemory = d.Decode.Memory, outputWidth = d.WindowWidth, outputHeight = d.WindowHeight }); break;
         }
     }
 }
@@ -106,9 +106,9 @@ sealed class Dancer : IDisposable
     public readonly nint Window, Renderer, Hwnd;
     public readonly uint WindowId;
     public Decoder Decode { get; private set; }
-    readonly string sourceFile;
+    readonly string sourceFile, timingFile;
     readonly AnimationClock ownClock = new();
-    double sourceEnd, sharedNext, sharedOffset, lastFrameUpload = double.NegativeInfinity;
+    double sourceEnd, sharedNext, sharedOffset;
     bool firstDecoded = true;
     public readonly string Backend;
     public Frame? Current;
@@ -129,9 +129,9 @@ sealed class Dancer : IDisposable
     bool? clickThrough;
     readonly bool originallyLayered;
     Sdl.Rect destination;
-    public Dancer(string id, string file, int x, int y, int w, int h, bool testHidden)
+    public Dancer(string id, string file, int x, int y, int w, int h, bool testHidden, string timings = "")
     {
-        Id = id; sourceFile = file; width = Math.Clamp(w, 80, 4096); height = Math.Clamp(h, 80, 4096); hidden = testHidden;
+        Id = id; sourceFile = file; timingFile = string.IsNullOrEmpty(timings) ? file : timings; width = Math.Clamp(w, 80, 16384); height = Math.Clamp(h, 80, 16384); hidden = testHidden;
         uint props = Sdl.SDL_CreateProperties();
         try {
             Sdl.SDL_SetStringProperty(props, "SDL.window.create.title", "Dance Deck character");
@@ -153,12 +153,12 @@ sealed class Dancer : IDisposable
             Win.SetWindowLongPtrW(Hwnd, -20, new nint((style | 0x08000080L) & ~0x00040000L));
             WindowId = Sdl.SDL_GetWindowID(Window);
             callback = Procedure; previous = Win.SetWindowLongPtrW(Hwnd, -4, Marshal.GetFunctionPointerForDelegate(callback));
-            Decode = new Decoder(Host.Ffmpeg, file);
+            Decode = new Decoder(Host.Ffmpeg, file, timingFile: timingFile);
         } catch { if (Renderer != 0) Sdl.SDL_DestroyRenderer(Renderer); Sdl.SDL_DestroyWindow(Window); throw; }
     }
     public void Bounds(int x, int y, int w, int h)
     {
-        width = Math.Clamp(w, 80, 4096); height = Math.Clamp(h, 80, 4096);
+        width = Math.Clamp(w, 80, 16384); height = Math.Clamp(h, 80, 16384);
         // NOZORDER/NOACTIVATE: resizing cannot jump above the controls.
         Sdl.Require(Sdl.SDL_SetWindowSize(Window, width, height));
         Sdl.Require(Sdl.SDL_SetWindowPosition(Window, x, y));
@@ -191,16 +191,7 @@ sealed class Dancer : IDisposable
             Host.ConfigureBeat(BeatEnabled, BeatRate, now);
             Host.ConfigureGroup(epoch, fps, now); Shared = true; SharedFPS = fps; Epoch = epoch;
             if (reset) Restart();
-            else if (!wasShared) {
-                int count = Decode.FrameCount;
-                if (count > 1 && Current != null) {
-                    int desired = (int)(Host.GroupClock.Position % count), current = Current.Index % count;
-                    int forward = (desired - current + count) % count;
-                    if (forward > 8) { Restart(); return; }
-                }
-                sharedOffset = count > 1 && Current != null ? Math.Floor((Host.GroupClock.Position - Current.Index) / count) * count : 0;
-                sharedNext = (Current?.Index ?? -1) + sharedOffset + 1;
-            }
+            else if (!wasShared) Restart();
         } else if (wasShared) {
             Shared = false; ownClock.Reset(now, Math.Max(0, sourceEnd - (Current?.Duration ?? 0))); ownClock.SetRate(IndependentRate, now);
         }
@@ -208,7 +199,7 @@ sealed class Dancer : IDisposable
     public void Restart() {
         int count = Decode.FrameCount; double sourceFPS = Decode.FPS;
         int startFrame = Shared && count > 1 ? (int)(Host.GroupClock.Position % count) : 0;
-        Decode.Dispose(); Decode = new Decoder(Host.Ffmpeg, sourceFile, startFrame, sourceFPS);
+        Decode.Dispose(); Decode = new Decoder(Host.Ffmpeg, sourceFile, startFrame, sourceFPS, timingFile);
         firstDecoded = true; sourceEnd = sharedNext = sharedOffset = 0;
         // Keep the current texture visible until the new decoder supplies frame zero.
     }
@@ -233,16 +224,14 @@ sealed class Dancer : IDisposable
             latest?.Dispose(); latest = frame; consumed++;
             sourceEnd += frame.Duration; sharedNext = frame.Index + sharedOffset + 1;
         }
-        bool late = latest != null && ready && !Decode.Still && (Shared
-            ? latest.Index + sharedOffset < Math.Floor(Host.GroupClock.Position) - 1
-            : sourceEnd < ownClock.Position - latest.Duration);
-        // Keep making visible progress even when decoding cannot catch the clock.
-        if (late && now - lastFrameUpload < .1) { latest!.Dispose(); latest = null; }
+        // Present the newest available frame on every tick. Throttling late
+        // uploads to 10 FPS made temporary decoder delays visibly stutter.
         if (latest != null) {
-            Upload(latest); lastFrameUpload = now;
+            Upload(latest);
             if (!ready) {
                 ready = true;
-                Host.Emit(new { type = "ready", id = Id, hwnd = Hwnd.ToInt64().ToString(), backend = Backend, width = latest.Width, height = latest.Height, frameCount = Decode.FrameCount, fps = Decode.FPS });
+                var original = Decoder.Dimensions(timingFile);
+                Host.Emit(new { type = "ready", originalWidth = original.Width, originalHeight = original.Height, id = Id, hwnd = Hwnd.ToInt64().ToString(), backend = Backend, width = latest.Width, height = latest.Height, frameCount = Decode.FrameCount, fps = Decode.FPS });
             }
         }
         if (Dirty && texture != 0) { Draw(); Dirty = false; }
@@ -258,7 +247,7 @@ sealed class Dancer : IDisposable
             if (nextTexture == 0) { frame.Dispose(); throw new InvalidOperationException(Sdl.Error); }
             Sdl.SDL_SetTextureBlendMode(nextTexture, 1); Sdl.SDL_SetTextureScaleMode(nextTexture, 1);
         }
-        fixed (byte* pixels = frame.Data) Sdl.Require(Sdl.SDL_UpdateTexture(nextTexture, 0, (nint)(pixels + frame.Offset), frame.Stride));
+        fixed (byte* pixels = frame.Data.GetSpan()) Sdl.Require(Sdl.SDL_UpdateTexture(nextTexture, 0, (nint)(pixels + frame.Offset), frame.Stride));
         if (changed && texture != 0) Sdl.SDL_DestroyTexture(texture);
         texture = nextTexture; Current?.Dispose(); Current = frame; Dirty = true;
     }

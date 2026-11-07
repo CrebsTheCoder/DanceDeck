@@ -42,7 +42,7 @@ function beginWorkshop() {
 }
 function notice(text) { $('notice').textContent = text; }
 async function run(fn) { try { await fn(); } catch (error) { notice(error.message || 'Please try again.'); } }
-const previewLimit = 8;
+const previewLimit = 2;
 function stopPreview(record) {
   clearTimeout(record.hoverTimer); record.generation = (record.generation || 0) + 1;
   record.player?.destroy(); record.player = null;

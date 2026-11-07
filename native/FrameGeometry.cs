@@ -41,7 +41,7 @@ static class FrameGeometry
     {
         void Require(bool value) { if (!value) throw new Exception("Alpha geometry regression."); }
         foreach (bool bottomUp in new[] { false, true }) {
-            using var frame = new Frame { Data = new byte[8 * 6 * 4], Return = _ => {}, Width = 8, Height = 6, Stride = 32, BottomUp = bottomUp };
+            using var frame = new Frame { Data = new FrameBuffer(8 * 6 * 4), Return = buffer => buffer.Release(), Width = 8, Height = 6, Stride = 32, BottomUp = bottomUp };
             void Pixel(int x, int y, byte alpha) { int row = bottomUp ? 5 - y : y; frame.Data[row * 32 + x * 4 + 3] = alpha; }
             Require(!Measure(frame).HasArea);
             Pixel(2, 1, 255); Pixel(5, 4, 255); Pixel(0, 0, 16);

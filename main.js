@@ -136,7 +136,7 @@ function changed() {
 function controlState() {
   const file = assets.get(controlAssetId); if (!file) return null;
   const live = controlTarget && !controlTarget.isDestroyed() ? controlTarget : null, pref = preferences(controlAssetId);
-  return { name: displayName(controlAssetId), format: path.extname(file).slice(1).toUpperCase(), size: live?.targetSize ?? pref.size, fps: animationSync.has(live) ? animationSync.fps : live?.fps ?? pref.fps, opacity: live?.characterOpacity ?? pref.opacity, locked: !!live?.locked, synced: animationSync.has(live), flipX: live ? !!live.flipX : pref.flipX, flipY: live ? !!live.flipY : pref.flipY, active: !!live };
+  return { name: displayName(controlAssetId), format: path.extname(file).slice(1).toUpperCase(), size: live?.targetSize ?? pref.size, originalSize: live?.originalSize || 260, fps: animationSync.has(live) ? animationSync.fps : live?.fps ?? pref.fps, opacity: live?.characterOpacity ?? pref.opacity, locked: !!live?.locked, synced: animationSync.has(live), flipX: live ? !!live.flipX : pref.flipX, flipY: live ? !!live.flipY : pref.flipY, active: !!live };
 }
 async function getJSON(url, options) {
   const response = await net.fetch(url, { ...options, signal: AbortSignal.timeout(15000) });
@@ -244,7 +244,7 @@ async function spawnDancer(id, restored) {
   if (!assets.has(id) || removed(id)) throw new Error('Refresh the library and try again.');
   if (dancers.size >= 16) throw new Error('The stage is full! Remove a dancer first.');
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-  const pref = { ...preferences(id), ...restored }, size = Math.min(pref.size, area.width - 24, area.height - 24);
+  const pref = { ...preferences(id), ...restored }, size = Math.max(80, Math.min(5000, pref.size));
   const bounds = { x: area.x + Math.max(12, area.width - size - 24 - dancers.size % 4 * 40), y: area.y + Math.max(12, area.height - size - 24), width: size, height: size };
   if (restored?.bounds) {
     const display = screen.getDisplayMatching(restored.bounds).bounds;
@@ -271,7 +271,7 @@ async function spawnDancer(id, restored) {
 }
 ipcMain.handle('spawn', (_, id) => spawnDancer(id));
 function resizeDancer(w, size) {
-  const n = Math.max(80, Math.min(1000, Math.round(size)));
+  const n = Math.max(80, Math.min(5000, Math.round(size)));
   w.targetSize = n;
   const [width, height] = w.getSize(), [x, y] = w.getPosition();
   const area = screen.getDisplayMatching(w.getBounds()).bounds;
@@ -341,7 +341,7 @@ ipcMain.handle('controls-action', async (event, action, value) => {
   if (action === 'remove') { if (w) w.close(); else controlWindow.close(); return; }
   const pref = preferences(controlAssetId);
   if (action === 'opacity' && Number.isFinite(value)) { pref.opacity = Math.max(0, Math.min(1, value)); if (w) { w.characterOpacity = pref.opacity; w.setOpacity(pref.opacity); } }
-  if (action === 'size' && Number.isFinite(value)) { pref.size = Math.max(80, Math.min(1000, Math.round(value))); if (w) resizeDancer(w, pref.size); }
+  if (action === 'size' && Number.isFinite(value)) { value = value / 100 * (w?.originalSize || 260); pref.size = Math.max(80, Math.min(5000, Math.round(value))); if (w) resizeDancer(w, pref.size); }
   if (action === 'fps' && Number.isFinite(value)) {
     pref.fps = value === 0 && !animationSync.has(w) ? 0 : Math.max(1, Math.min(120, Math.round(value)));
     if (w) animationSync.setFPS(w, pref.fps);
