@@ -1,60 +1,249 @@
+<div align="center">
+
+<img src="assets/icon.png" alt="Dance Deck icon" width="96">
+
 # Dance Deck
 
-**Electron-free Windows build:** use `releases/Dance Deck Setup.exe`. See [DESKTOP.md](DESKTOP.md) for the WebView2 shell, memory behavior, building, and verification. The Electron instructions below remain for the legacy shell.
+**Give your desktop a little rhythm.**
 
-A neubrutalist Electron library with native SDL/Direct3D desktop characters and a restricted control bridge. No AI generation and no API key required.
+Bring GIFs, animated images, and videos onto your Windows desktop. Build a character library, discover animations on Steam Workshop, and let your favorites dance above your other windows.
 
-See [the performance checklist](PERFORMANCE.md) for implemented optimizations, measured results, and native-renderer research.
+[![Download](https://img.shields.io/badge/Download-Windows-087bff?style=for-the-badge)](https://github.com/CrebsTheCoder/DanceDeck/releases)
+[![Features](https://img.shields.io/badge/Explore-Features-087bff?style=for-the-badge)](#features)
+[![Showcases](https://img.shields.io/badge/Explore-Showcases-087bff?style=for-the-badge)](#showcases)
+[![Build](https://img.shields.io/badge/Develop-Build_from_source-087bff?style=for-the-badge)](#build-from-source)
 
-## Run
+<img src="assets/screenshots/library.png" alt="Dance Deck library with animated character previews, format and playback badges, and Add to Desktop buttons" width="860">
 
-For the Windows version, run **Dance Deck Setup 1.0.0.exe** to install per user, then launch Dance Deck from its desktop or Start menu shortcut. It does not require Node.js. The installed app uses stable files instead of a self-extracting temporary folder. Exit older versions from their tray before updating. Closing its main window hides it to the notification tray while characters keep playing. Click the tray icon or choose **Open Dance Deck** to return. Choose **Exit Dance Deck** in the tray menu to close the app and all dancers fully.
+<sub>A bold, paper-textured library. Transparent characters. Your own desktop stage.</sub>
 
-Install Node.js, open this folder in a terminal, then run:
+</div>
 
-```powershell
-npm install
-npm start
+---
+
+## Features
+
+| Feature | What you can do |
+| :--- | :--- |
+| **Desktop characters** | Keep up to 16 animations above other windows, then drag each character into place. |
+| **Your own library** | Add folders, search by name, and preview animations before adding them to the desktop. |
+| **Steam Workshop** | Search AnimaEngine's Workshop, sort by Newest or Popular, and download through your signed-in Steam client. |
+| **Cached browsing** | Reopen saved Workshop pages immediately. Background checks replace the page only when results change. |
+| **Character controls** | Adjust size, playback FPS, opacity, horizontal and vertical flips, and click-through behavior. |
+| **Animation Sync** | Opt individual characters into one shared clock and FPS, with a restart button for the synced group. |
+| **Beat Sync** | Let system audio influence playback speed, with gradual changes and a 0.5×–2× speed limit. |
+| **Library management** | Give animations custom names, configure them, or move their source files to the Recycle Bin. |
+| **Tray and startup** | Keep characters running after closing the library, and optionally restore your stage when Windows starts. |
+
+## Requirements
+
+| Requirement | Details |
+| :--- | :--- |
+| **Windows x64** | The current desktop build uses Windows Forms, WebView2, and a native SDL renderer. |
+| **Microsoft Edge WebView2 Runtime** | The installer includes Microsoft's bootstrapper. Internet access is needed if the runtime must be installed. |
+| **Your animation files** | Local playback works without Steam or AnimaEngine. No character packs are included. |
+| **Steam + AnimaEngine** | Needed for Workshop downloads: Steam must be running and signed in to an account with access to AnimaEngine. |
+| **System audio output** | Needed for Beat Sync. The current audio output must support 32-bit float loopback capture. |
+
+The installer includes the application's Node, .NET, FFmpeg, and SDL components. You do not need development tools to use the installed app.
+
+## Installation
+
+1. Open [Releases](https://github.com/CrebsTheCoder/DanceDeck/releases) and download **Dance Deck Setup.exe** from an available release.
+2. If Dance Deck is already running, choose **Exit Dance Deck** from its tray menu before updating.
+3. Run the installer, then open **Dance Deck** from the desktop or Start menu shortcut.
+4. Open **My Library**, choose **Add Folder** if needed, and click **Add to Desktop** on an animation.
+
+If you are building locally, the installer is generated at `releases/Dance Deck Setup.exe`. The current installer is unsigned.
+
+> [!NOTE]
+> Closing the library hides it in the notification tray; your characters keep playing. Use the tray icon to reopen it, or choose **Exit Dance Deck** to close the app completely.
+
+---
+
+## Showcases
+
+Screenshots below were provided by the project maintainer from the running Windows app. Character art and Workshop previews belong to their respective creators and are shown as examples, not bundled content.
+
+### My Library
+
+Keep local animations together, search by name, and add them to the desktop in one click. Visible cards animate automatically, with up to eight previews active at a time. Hovering gives a preview priority; backgrounding the library releases preview work while desktop characters continue playing.
+
+<p align="center">
+  <img src="assets/screenshots/library.png" alt="My Library showing character previews, playback badges, and per-character menus" width="800">
+</p>
+
+Use a card's **⋯** menu to configure the animation, rename its library label, or delete the source file. Renaming changes the displayed name without renaming the original file.
+
+> [!IMPORTANT]
+> **Delete** moves the actual source file to the Windows Recycle Bin and closes its active desktop instances. An explicit Workshop re-download clears the matching saved deletion records so the animation can appear in the library again.
+
+### Steam Workshop
+
+Search by name, browse 30 items per page, and switch between **Newest** and **Popular · all time**. Cards show subscriber counts and pack sizes when Steam supplies them. Downloads show a waiting state until Steam reports a measurable percentage.
+
+<p align="center">
+  <img src="assets/screenshots/workshop.png" alt="Workshop browser with preview images, subscriber counts, pack sizes, sorting, and Download buttons" width="800">
+</p>
+
+Successful result pages are saved between launches. Opening a cached page shows it first, then checks Steam in the background. While Workshop is visible and focused, the app also checks roughly once a minute. Unchanged results stay in place; a failed background check leaves the cached page available. Up to 40 query, sort, and page combinations are retained.
+
+<details>
+<summary><strong>How the Steam integration works</strong></summary>
+
+Dance Deck reads AnimaEngine's public Workshop listings and retrieves item metadata from Steam's published-file API. Downloads use the signed-in Steam client through `SteamAPI_ISteamUGC_DownloadItem`.
+
+The bridge loads Valve's `steam_api64.dll` from the installed AnimaEngine folder:
+
+```text
+C:\Program Files (x86)\Steam\steamapps\common\AnimaEngine\steam_api64.dll
 ```
 
-The app automatically scans `C:\Program Files (x86)\Steam\steamapps\workshop\content\3474900`. Use **Add Your Folder** for other libraries or Steam drives. Supported assets: GIF, APNG, animated WebP, and still PNG. Files are played as supplied; opaque backgrounds remain opaque.
+It uses AnimaEngine's Steam app ID, `3474900`. The DLL is loaded from that installation, not bundled with Dance Deck. Workshop access remains subject to Steam's account permissions. The bridge does not request your Steam password or a publisher API key.
 
-Click **Add to Desktop** and drag a character to move it. Right-click for a custom neubrutalist control panel with size (80–1000px) and playback FPS (1–120) sliders, original timing, click-through, shared clock, restart together, and removal. Dragging only moves; scrolling never resizes. Use **Unlock All** in the library to interact with click-through characters again, or toggle click-through off while their control panel remains open. Characters can appear above the Windows taskbar. Closing the library leaves active dancers running; clear the stage and close the library to exit. Up to 16 dancers at a time.
+The default Workshop scan location is:
 
-The gear menu contains Unlock All and Clear All. The global Sync/Unsync button has been removed. Previews use a solid background; unavailable format/FPS badges are hidden. In each character's right-click panel, **Flip Horizontal** and **Flip Vertical** mirror the image independently, including both together. Flipping preserves the window position, size, and playback clock.
+```text
+C:\Program Files (x86)\Steam\steamapps\workshop\content\3474900
+```
 
-Holding a character with the left mouse button shows its window boundary and live X/Y desktop coordinates. The size and FPS values beside their sliders can also be typed; press Enter or leave the field to apply. Button text cannot be selected, and scrollbars are hidden while scrolling still works. Workshop searches show Loading for at least five seconds before reporting an empty result. Chromium session caches use a fresh temporary per-process folder to avoid old cache permission/locking conflicts; saved library preferences stay in the usual per-user folder.
+For media stored on another drive, use **Add Folder**. The Steam DLL path above is currently fixed; adding a library folder does not change that download dependency.
 
-Native desktop interaction tests the current source frame alpha at the cursor: transparent pixels pass mouse input through, including transparent holes inside the character. The held-character outline follows its visible bounds and mirrors correctly when flipped. While held, the character keeps pointer capture so animation movement cannot interrupt dragging or a right-click. New characters spawn fully inside the current monitor's usable desktop, using the saved size and fitting it to smaller screens. A failed spawn is destroyed instead of leaving an invisible hitbox.
+Dance Deck has its own playback, controls, caching, and synchronization implementation. It is not affiliated with or endorsed by AnimaEngine or Valve.
 
-MP4, M4V and WebM videos also appear in My Library and play muted and looping, with animated previews, flips and shared-clock support. For videos the FPS control sets the canvas presentation limit while preserving the source video's speed. Image animations retain their frame-by-frame FPS controls. Video codec support comes from Electron. Workshop packs may contain videos rather than GIFs; the original video background remains part of that video. Local video streaming supports byte-range requests and canvas-safe cross-origin loading.
+</details>
 
-The editor panel has mouse priority over every dancer beneath it. Outside the panel characters remain draggable; an already-held drag keeps capture until released. A periodic non-activating z-order refresh maintains the above-taskbar layer, raising the editor last. Turning click-through on clears any held interaction state.
+### Character controls
 
-Each My Library card has an ellipsis menu: **Configure** opens the character panel, **Rename** saves a custom library display name, and **Delete** moves the selected file to the Windows Recycle Bin and closes its active dancers. Deletions use canonical file paths and cached content fingerprints, so duplicate path spellings, identical copies, rescans and source-file restoration do not silently bring removed entries back. Existing hidden entries migrate to the stable deletion index. Renaming does not change Steam's original filename or reset animation settings. Settings are saved atomically, and old scan responses are discarded during edits. These preferences are stored per Windows user. The supplied character image is used for the executable, window and tray icons.
+Right-click a desktop character, or choose **Configure** from its library card, to open its control panel.
 
-**Animation Sync** is opt-in for each desktop character. Only checked characters share the same native clock and FPS. Other overlays, including newly added ones, keep their own clocks. Changing a group member's FPS updates only that group, while leaving unchecked overlays' settings alone. Turning Animation Sync off continues the selected overlay independently from its current pose. **Restart Synced Group** restarts only group members; **Restart Animation** restarts only the selected independent character. Membership and each character's own FPS are retained with the saved stage.
+<table>
+<tr>
+<td width="310" align="center">
+<img src="assets/screenshots/character-controls.png" alt="Character control panel showing size, playback FPS, opacity, flips, click-through, and animation sync" width="288">
+<br><sub>Character playback and appearance controls.</sub>
+</td>
+<td>
 
-Desktop characters use a separate native SDL 3 host (Direct3D 11 in the tested Windows configuration), with original GIF/APNG timing and bounded FFmpeg decoding. They no longer create Chromium dancer windows or compile WebM files. The native host retains only a small frame queue and reusable textures. Scaling uses the current source texture immediately, with no LOD conversion or source swap. Sources larger than 2048 pixels are limited to that edge to bound decoded memory. The installer includes the host runtime; building it from source requires the .NET 10 SDK and `npm run build:native`.
+- **Size:** 80–1000 pixels, using the slider or numeric field.
+- **Playback:** original animation timing or a custom 1–120 FPS setting.
+- **Opacity:** 0–100%, including a numeric percentage.
+- **Flips:** mirror horizontally, vertically, or both.
+- **Click Through:** let clicks pass through a character.
+- **Animation Sync:** join or leave the shared playback group.
+- **Restart:** restart the selected character or its synced group.
+- **Remove Character:** remove that desktop instance without deleting its library file.
 
-Visible local library cards animate automatically, with up to eight active low-resolution previews. Hovering prioritises a card. Offscreen/covered cards stop; hiding, minimizing or backgrounding the library disposes its video players, freezes animated remote thumbnails and cancels preview preparation. Returning to the library resumes visible cards. Desktop characters keep playing independently. See [PERFORMANCE.md](PERFORMANCE.md) for tests, memory measurements and limitations.
+</td>
+</tr>
+</table>
 
-## Steam integration
+Drag a character with the left mouse button to move it. Transparent pixels pass clicks through, including holes inside the image. Flipping preserves the character's position and size. Use **Settings → Unlock All** to interact with click-through characters again.
 
-Workshop searches by name, with 30 items per page and Newest or all-time Popular ordering. It reads `https://steamcommunity.com/workshop/browse/?appid=3474900` and resolves item metadata with POST `https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/`. Public browse HTML may change. Requests time out after 15 seconds. Searches debounce and ignore stale responses. Libraries rescan automatically when focused and every five seconds while visible.
+### Two ways to sync
 
-**Download** uses the running, signed-in Steam client through `SteamAPI_ISteamUGC_DownloadItem` and AnimaEngine's installed `steam_api64.dll`, accessed with Koffi. Steam must be online and your account must have app access. Downloads stay in Steam's managed Workshop folder and become available in My Library automatically. Steam enforces access. AnimaEngine's installation is required at its current path; no credentials or publisher key are requested. Progress comes from Steam's byte counts. Multiple pack requests can run together; Steam manages the actual transfer scheduling. Duplicate requests for the same pack reuse one download, and each card shows its own busy state. New downloads do not request high priority or interrupt the previous pack.
+| Mode | Enable it in | Behavior |
+| :--- | :--- | :--- |
+| **Animation Sync** | A character's control panel | Checked characters share a clock and FPS. Unchecked characters keep their own playback. |
+| **Beat Sync** | The library's settings menu | System audio changes playback speed gradually. It does not automatically add characters to the shared group. |
 
-Cards show playback FPS and the actual local asset format (including APNG detected by the decoder). Steam does not expose a Workshop pack's internal image format or FPS before download; these are labeled as available after download. Popularity displays **subscribers**, the count Steam actually supplies, rather than mislabeling it as exact downloads.
+Changing FPS on a synced character updates the group's FPS. **Restart Synced Group** restarts only checked members. Leaving the group lets that character continue independently. Joining a running group starts decoding near its current phase to avoid rushing through old frames.
 
-No installed AnimaEngine files are changed. Folder preferences are stored in Electron's per-user application data folder. Local images are served through an opaque-ID custom protocol, with no arbitrary local paths exposed to the renderer. Rendering uses context isolation and sandboxing, and no Node.js integration. Existing image files are read, never executed.
+Beat Sync begins at **0.8×**, learns the incoming rhythm, and adapts as the music changes. Dense sections can speed up movement and calmer sections can slow it down. Three seconds of silence clears the learned rhythm baseline. Toggle Beat Sync off and on to relearn; musical interpretation is approximate.
 
-Character controls include an opacity slider and numeric percentage (0–100%). Fully transparent characters also pass all clicks through, and can be restored through My Library configuration. Opacity is saved per animation and applies to new dancers.
+### Settings, tray, and startup
 
-The gear menu includes a **Run on startup** switch. It registers the installed executable for the current Windows user, reads its exact named Windows Run entry and StartupApproved state, and can remove that registration again. Startup launches use `--startup`, open quietly in the tray, and restore the dancers left on screen with their position, size, FPS, opacity and flip settings. Add dancers once after updating to save your startup stage. Clearing all saves an empty stage; fully exiting preserves the last stage. Ordinary shortcut launches open the library. Your existing Windows startup choice is preserved.
+Open the gear menu for **Run on startup**, **Beat Sync**, **Unlock All**, and **Clear All**.
 
-**Beat Sync** starts at **0.8x** while listening. Once tempo is available, its normal speed scales from that starting point (for example, a steady 90 BPM rhythm targets about 0.6x before density effects). The opening rhythm is learned over three seconds, then a rolling six-second median gradually adapts the normal density to sustained changes. Brief fills do not reset it. Tempo estimates also keep updating; learning never forces every song to 1x. Faster rolls increase speed and calmer sections can slow it, with a gentle square-root acceleration curve, smoother transitions and a 0.5x-2x limit. Three seconds of silence clears the learned density baseline. Toggle Beat Sync off and on to relearn. The [realtime-bpm-analyzer](https://github.com/dlepaux/realtime-bpm-analyzer) provides the longer-term BPM reference. Beat Sync changes playback speed without forcing unchecked overlays onto a shared phase. Opted-in Animation Sync members use one integrated transport even while Beat Sync changes speed. Native clocks retain elapsed time through decoding delays and skip outdated presentation work to catch up. Musical interpretation remains approximate.
+Enabling startup launches Dance Deck quietly in the tray and restores your saved desktop stage: positions, size, FPS, opacity, flips, click-through, and sync membership. Clearing the stage saves an empty stage; exiting normally preserves the stage for restoration.
 
-Audio is processed in silent Web Audio worklets; the library estimates tempo, while energy onsets gently align phase and detect silence. Numeric envelopes and tempo estimates are kept in memory; no audio/video is saved or uploaded. The Windows display-capture API initially supplies a video track, which is stopped immediately; only system audio remains live. Beat Sync is separate from the manual FPS preference and does not overwrite it. Library previews retain their saved playback timing. The vendored library's Apache-2.0 license is included under `assets/bpm/LICENSE.txt`.
+When Beat Sync is off, a hidden library releases its WebView after about ten seconds. Reopening recreates the view. When Beat Sync is on, the hidden audio-analysis view remains active.
 
+## Supported media
 
+| Media | Extensions |
+| :--- | :--- |
+| Animated images | `.gif`, `.apng`, animated `.webp` |
+| Still images | `.png`, still `.webp` |
+| Muted looping video | `.mp4`, `.m4v`, `.webm` |
+
+Files keep their supplied backgrounds: Dance Deck does not remove opaque backgrounds. Transparent source files are needed for a cutout appearance. Desktop playback uses FFmpeg and the native renderer; library previews use prepared media in WebView2. Codec availability can vary with the source file.
+
+## Saved data and privacy
+
+Preferences are stored per Windows user at:
+
+```text
+%APPDATA%\Dance Deck\settings.json
+```
+
+This includes library folders, custom names, character preferences, the saved stage, deletion records, and cached Workshop result pages. Older `%APPDATA%\dance-deck` settings are migrated when applicable. Library labels do not change original filenames.
+
+Beat Sync analyzes system audio locally. The audio pipeline does not save or upload recordings. Workshop browsing and downloading contact Steam; remote previews are loaded from their supplied URLs. Local media files are decoded, not executed.
+
+---
+
+## Build from source
+
+You will need **Node.js x64**, the **.NET 10 SDK**, and **NSIS 3** for the Windows installer. Make `makensis.exe` available on `PATH`.
+
+```powershell
+git clone https://github.com/CrebsTheCoder/DanceDeck.git
+cd DanceDeck
+npm ci
+dotnet restore native/DanceDeck.Renderer.csproj
+dotnet restore desktop/DanceDeck.Desktop.csproj
+npm run build:desktop
+npm run build:installer
+```
+
+| Output | Location |
+| :--- | :--- |
+| Unpacked Windows application | `build-webview2/Dance Deck.exe` |
+| Windows installer | `releases/Dance Deck Setup.exe` |
+
+Keep the entire `build-webview2` folder together when running an unpacked build. The executable depends on its adjacent application files, runtimes, and native renderer.
+
+<details>
+<summary><strong>Architecture and development checks</strong></summary>
+
+The current Windows application uses a **Windows Forms / WebView2** shell, **Node.js** application services, and a separate **SDL 3 / Direct3D** character renderer with **FFmpeg** decoding. The desktop build does not include Electron. The legacy Electron entry point remains available with `npm start` for development.
+
+```powershell
+npm run check
+npm test
+npm run test:native
+npm run test:desktop
+```
+
+Build the native renderer before running native checks. The desktop integration check requires a compiled desktop build, an interactive Windows session, and working audio output. It creates isolated test preferences and generated media. See [DESKTOP.md](DESKTOP.md) for the host and build details, and [PERFORMANCE.md](PERFORMANCE.md) for performance notes and measurement limits.
+
+Native decoding uses a bounded frame queue and reusable textures. Sources larger than 2048 pixels on an edge are scaled down to bound decoded frame memory. Actual memory use depends on source size, format, preview preparation, and the number of characters.
+
+</details>
+
+## Troubleshooting
+
+| Problem | What to check |
+| :--- | :--- |
+| **My library is empty** | Use **Add Folder**, clear the search box, and check that the folder contains a supported format. |
+| **Workshop download fails** | Open Steam, sign in, verify account access to AnimaEngine, and check the fixed Steam DLL path described above. |
+| **A pack has no GIFs** | It may contain APNGs or video files instead. Some packs contain no supported playable media. |
+| **A character has a solid background** | The background is part of the source. Use a transparent image for a cutout. |
+| **I cannot click a character** | Choose **Settings → Unlock All**. For an invisible character, open **Configure** from its library card and raise opacity. |
+| **Characters run at the same FPS** | Check whether they have **Animation Sync** enabled. Group members intentionally share FPS. |
+| **Beat Sync stopped after changing audio devices** | Turn Beat Sync off and on to reconnect to the current system output. |
+| **Closing the window did not exit** | This is tray behavior. Choose **Exit Dance Deck** from the notification tray menu. |
+
+For bugs, [open an issue](https://github.com/CrebsTheCoder/DanceDeck/issues) with the app version, Windows version, media format, and steps to reproduce. Include a screenshot when useful, without private desktop content.
+
+## Credits
+
+- **Character artists and Workshop creators** — all showcased artwork remains the property of its respective creators. Downloading a pack does not grant redistribution rights.
+- **Valve / Steam** — Workshop listings, metadata, and Steam client download APIs.
+- **AnimaEngine** — the Workshop ecosystem used by the optional Steam integration.
+- **SDL 3, FFmpeg, Node.js, Microsoft WebView2, and NAudio** — the desktop, rendering, decoding, and audio components. Included notices are in [`assets/licenses`](assets/licenses).
+- **realtime-bpm-analyzer** — tempo analysis; [included Apache-2.0 license](assets/bpm/LICENSE.txt).
+- **Tabler Icons** — interface icons; [included license](assets/tabler-icons-LICENSE.txt).
+
+Third-party component notices do not grant a license to character artwork or replace those components' own license terms.
