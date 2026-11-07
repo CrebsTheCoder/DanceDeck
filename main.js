@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, screen, protocol, net, Tray, Menu, desktopCapturer, shell } = process.env.DANCEDECK_DESKTOP === '1' ? require('./desktop-host') : require('electron');
+const { app, BrowserWindow, ipcMain, dialog, screen, protocol, net, Tray, Menu, desktopCapturer, shell } = require('./desktop-host');
 const { parseWorkshopPage } = require('./workshop');
 const { downloadWithSteam } = require('./steam-client');
 const { MediaCache } = require('./media-cache');
@@ -187,7 +187,7 @@ app.whenReady().then(async () => {
     if (videoType) headers.set('Content-Type', videoType);
     return new Response(response.body, { status: response.status, headers });
   });
-  main = new BrowserWindow({ show: !process.argv.includes('--startup'), icon: appIcon, width: 1220, height: 850, minWidth: 820, minHeight: 600, backgroundColor: '#f5f0e6', autoHideMenuBar: true, webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true } });
+  main = new BrowserWindow({ show: !process.argv.includes('--startup'), icon: appIcon, width: 1220, height: 850, minWidth: 820, minHeight: 600, backgroundColor: '#f5f0e6', autoHideMenuBar: true });
   main.on('close', event => { if (!quitting) { event.preventDefault(); main.hide(); if (controlWindow && !controlWindow.isDestroyed()) controlWindow.close(); } });
   const libraryVisibility = () => {
     const paused = !main.isVisible() || main.isMinimized() || !main.isFocused();
@@ -283,35 +283,6 @@ function lockDancer(w, locked) {
   w.locked = locked; w.alphaIgnoring = locked; w.setIgnoreMouseEvents(locked, { forward: true });
   w.webContents.send('locked', locked); changed();
 }
-ipcMain.on('dancer-mask', (event, data) => {
-  const w = BrowserWindow.fromWebContents(event.sender);
-  if (![...dancers.values()].includes(w) || !(data instanceof Uint8Array) || data.length !== 2048) return;
-  w.hitMask = data;
-});
-function setHitInterest(w, active) {
-  if (w.hitTestActive !== active) { w.hitTestActive = active; w.webContents.send('hit-test-active', active); }
-}
-const hitTimer = setInterval(() => {
-  if (!app.isReady() || !dancers.size) return;
-  const cursor = screen.getCursorScreenPoint();
-  const panelBounds = controlWindow && !controlWindow.isDestroyed() && controlWindow.isVisible() ? controlWindow.getBounds() : null;
-  const overPanel = panelBounds && cursor.x >= panelBounds.x && cursor.x < panelBounds.x + panelBounds.width && cursor.y >= panelBounds.y && cursor.y < panelBounds.y + panelBounds.height;
-  const mainBounds = libraryModal && main && !main.isDestroyed() && main.isVisible() ? main.getBounds() : null;
-  const overLibraryModal = mainBounds && cursor.x >= mainBounds.x && cursor.x < mainBounds.x + mainBounds.width && cursor.y >= mainBounds.y && cursor.y < mainBounds.y + mainBounds.height;
-  for (const w of dancers.values()) {
-    if (w.isDestroyed() || w.isNative || !w.isVisible()) continue;
-    const bounds = w.hitBounds || w.getBounds();
-    let x = Math.floor((cursor.x - bounds.x) / bounds.width * 128), y = Math.floor((cursor.y - bounds.y) / bounds.height * 128);
-    if (w.flipX) x = 127 - x; if (w.flipY) y = 127 - y;
-    const inside = x >= 0 && x < 128 && y >= 0 && y < 128;
-    setHitInterest(w, !w.locked && w.characterOpacity > 0 && !overPanel && !overLibraryModal && (inside || !!w.dragSession || !!w.interacting));
-    const index = y * 128 + x;
-    const opaque = inside && (!w.hitMask || !!(w.hitMask[index >> 3] & (1 << (index & 7))));
-    const ignore = !!w.locked || w.characterOpacity === 0 || (!w.dragSession && !w.interacting && (overPanel || overLibraryModal || !opaque));
-    if (w.alphaIgnoring !== ignore) { w.alphaIgnoring = ignore; w.setIgnoreMouseEvents(ignore, { forward: true }); }
-  }
-}, 33);
-hitTimer.unref();
 // Windows can raise its taskbar after our initial always-on-top request.
 // Reassert z-order without focus; the editor is always raised last.
 const layerTimer = setInterval(() => {
@@ -326,7 +297,7 @@ async function openControls(id, w) {
   controlTarget = w; controlAssetId = id; if (w) w.dragSession = null;
   const cursor = screen.getCursorScreenPoint(), area = screen.getDisplayNearestPoint(cursor).workArea;
   const panelHeight = Math.min(690, area.height - 16);
-  const panel = new BrowserWindow({ width: 360, height: panelHeight, x: Math.max(area.x, Math.min(cursor.x, area.x + area.width - 360)), y: Math.max(area.y, Math.min(cursor.y, area.y + area.height - panelHeight)), frame: false, resizable: false, skipTaskbar: true, alwaysOnTop: true, backgroundColor: '#f5f0e6', show: false, webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true } });
+  const panel = new BrowserWindow({ width: 360, height: panelHeight, x: Math.max(area.x, Math.min(cursor.x, area.x + area.width - 360)), y: Math.max(area.y, Math.min(cursor.y, area.y + area.height - panelHeight)), frame: false, resizable: false, skipTaskbar: true, alwaysOnTop: true, backgroundColor: '#f5f0e6', show: false });
   controlWindow = panel;
   panel.setAlwaysOnTop(true, 'screen-saver');
   panel.on('closed', () => { if (controlWindow === panel) { controlWindow = null; controlTarget = null; protectNativeUI(); } });
@@ -334,10 +305,6 @@ async function openControls(id, w) {
   await panel.loadFile(path.join(__dirname, 'controls.html'));
   if (!panel.isDestroyed()) { panel.show(); panel.focus(); protectNativeUI(); }
 }
-ipcMain.handle('dancer-menu', event => {
-  const w = BrowserWindow.fromWebContents(event.sender);
-  if ([...dancers.values()].includes(w)) return openControls(w.assetId, w);
-});
 ipcMain.handle('library-configure', (_, id) => {
   if (!assets.has(id) || removed(id)) throw new Error('This animation is no longer available.');
   return openControls(id, [...dancers.values()].find(w => w.assetId === id));
@@ -388,31 +355,6 @@ ipcMain.handle('controls-action', async (event, action, value) => {
   if (action === 'restart' && w) animationSync.restart(w);
   settings.animations[controlAssetId] = pref; await saveStage();
   changed(); return controlState();
-});
-ipcMain.on('dancer-drag', (event, action) => {
-  const w = BrowserWindow.fromWebContents(event.sender);
-  if (![...dancers.values()].includes(w) || w.locked) return;
-  const cursor = screen.getCursorScreenPoint();
-  if (action === 'start') { const [x, y] = w.getPosition(); w.dragSession = { x, y, cursor }; w.webContents.send('drag-state', { active: true, x, y }); }
-  else if (action === 'end') { w.dragSession = null; w.webContents.send('drag-state', { active: false }); saveStage().catch(() => {}); }
-  else if (action === 'move' && w.dragSession) {
-    const drag = w.dragSession;
-    // Reapply the intended DIP dimensions: Windows/Electron can otherwise round
-    // transparent-window dimensions upward on every move at fractional DPI.
-    w.setBounds({ x: drag.x + cursor.x - drag.cursor.x, y: drag.y + cursor.y - drag.cursor.y, width: w.targetSize, height: w.targetSize });
-    const [x, y] = w.getPosition(); w.webContents.send('drag-state', { active: true, x, y });
-  }
-});
-ipcMain.on('dancer-interaction', (event, active) => {
-  const w = BrowserWindow.fromWebContents(event.sender);
-  if ([...dancers.values()].includes(w)) w.interacting = !!active;
-});
-ipcMain.handle('dancer-action', (event, action, value) => {
-  const w = BrowserWindow.fromWebContents(event.sender);
-  if (![...dancers.values()].includes(w)) return;
-  if (action === 'close') w.close();
-  if (action === 'size' && Number.isFinite(value)) resizeDancer(w, value);
-  if (action === 'lock') lockDancer(w, true);
 });
 ipcMain.handle('stage', (_, action) => {
   if (action === 'sync') { if (controlTarget) animationSync.set(controlTarget, !animationSync.has(controlTarget)); changed(); return state(); }
@@ -495,5 +437,5 @@ app.on('before-quit', event => {
   quitting = true;
   if (!quitFlushed) { event.preventDefault(); saveQueue.catch(() => {}).finally(() => { quitFlushed = true; app.quit(); }); }
 });
-app.on('will-quit', () => { nativeRenderer?.close(); clearInterval(hitTimer); clearInterval(layerTimer); tray?.destroy(); });
+app.on('will-quit', () => { nativeRenderer?.close(); clearInterval(layerTimer); tray?.destroy(); });
 app.on('window-all-closed', () => {});

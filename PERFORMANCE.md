@@ -83,7 +83,7 @@ The local Miku benchmark used `mikubuenahall.apng`: 1350 x 1012, 448 frames, app
 - A short full-detail Miku test measured about **111-119 MB private memory for the SDL host** and **113 MB for its FFmpeg decoder**. These are individual process measurements, not the total app RAM, and exclude the Electron library/settings processes and dedicated GPU memory. No fixed RAM ceiling is promised.
 - Eight regression tests cover native resize/command routing, duplicate futures, memory-budget queue priorities, failure recovery, preview cancellation, automatic visible previews, background disposal, the retained legacy hitbox path, opt-in clock ownership and slow-tempo Beat Sync.
 
-Run `npm test` and `npm run check`. Build the native host with `npm run build:native`. `tests/native-app-smoke.cjs` is an Electron integration harness with isolated settings and hidden native windows. `native/smoke.cjs` accepts a source file path for native playback checks.
+Run `npm test` and `npm run check`. Build the native host with `npm run build:native`. `npm run test:desktop` checks the compiled WebView2 app with isolated settings and generated media. `native/smoke.cjs` accepts a source file path for native playback checks.
 
 ## Scope and remaining limits
 

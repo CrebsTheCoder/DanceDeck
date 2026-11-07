@@ -207,7 +207,7 @@ Keep the entire `build-webview2` folder together when running an unpacked build.
 <details>
 <summary><strong>Architecture and development checks</strong></summary>
 
-The current Windows application uses a **Windows Forms / WebView2** shell, **Node.js** application services, and a separate **SDL 3 / Direct3D** character renderer with **FFmpeg** decoding. The desktop build does not include Electron. The legacy Electron entry point remains available with `npm start` for development.
+The current Windows application uses a **Windows Forms / WebView2** shell, **Node.js** application services, and a separate **SDL 3 / Direct3D** character renderer with **FFmpeg** decoding. The desktop build does not include Electron. `npm start` launches the compiled desktop app; run `npm run build:desktop` first.
 
 ```powershell
 npm run check

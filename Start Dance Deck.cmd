@@ -4,11 +4,6 @@ if exist "build-webview2\Dance Deck.exe" (
   start "" "build-webview2\Dance Deck.exe"
   exit /b 0
 )
-if not exist node_modules\electron\dist\electron.exe (
-  call npm install
-  if errorlevel 1 (
-    pause
-    exit /b 1
-  )
-)
-call npm start
+echo Build Dance Deck first with npm run build:desktop.
+pause
+exit /b 1
