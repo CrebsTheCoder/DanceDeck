@@ -31,19 +31,28 @@ sealed class Decoder : IDisposable
     public bool Still;
     public long Decoded;
     public long Memory { get { try { process?.Refresh(); return process?.PrivateMemorySize64 ?? 0; } catch { return 0; } } }
-    public Decoder(string ffmpeg, string file)
+    public Decoder(string ffmpeg, string file, int startFrame = 0, double sourceFPS = 30)
     {
+        FPS = sourceFPS;
         Durations = ReadTimings(file); imageDuration = Durations.Sum();
         if (Durations.Length > 0) { FPS = Durations.Length / imageDuration; Still = Durations.Length == 1; }
-        _ = Task.Run(() => Run(ffmpeg, file));
+        _ = Task.Run(() => Run(ffmpeg, file, Math.Max(0, startFrame)));
     }
-    async Task Run(string ffmpeg, string file)
+    async Task Run(string ffmpeg, string file, int startFrame)
     {
         string errors = "";
         try
         {
             var info = new ProcessStartInfo(ffmpeg) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
             foreach (var arg in new[] { "-hide_banner", "-loglevel", "info", "-nostdin", "-threads", "1", "-filter_threads", "1", "-stream_loop", "-1", "-i", file, "-an", "-vf", "scale=w='min(2048,iw)':h='min(2048,ih)':force_original_aspect_ratio=decrease:flags=lanczos", "-c:v", "bmp", "-threads", "1", "-pix_fmt", "bgra", "-fps_mode", "passthrough", "-f", "image2pipe", "pipe:1" }) info.ArgumentList.Add(arg);
+            if (startFrame > 0) {
+                // Output seeking is accurate for GIF/APNG variable frame timings. It skips
+                // stale frames inside FFmpeg rather than presenting a catch-up burst.
+                double seconds = Durations.Length > 0 ? Durations.Take(startFrame % Durations.Length).Sum() : startFrame / FPS;
+                int output = info.ArgumentList.IndexOf("-an");
+                info.ArgumentList.Insert(output, "-ss");
+                info.ArgumentList.Insert(output + 1, seconds.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+            }
             process = new Process { StartInfo = info };
             if (!process.Start()) throw new IOException("Could not start animation decoder.");
             var stderr = Task.Run(async () => {
@@ -58,7 +67,7 @@ sealed class Decoder : IDisposable
                 }
             }, stop.Token);
             var input = process.StandardOutput.BaseStream;
-            var header = new byte[14]; int index = 0;
+            var header = new byte[14]; int index = startFrame;
             while (!stop.IsCancellationRequested)
             {
                 await input.ReadExactlyAsync(header, stop.Token);

@@ -8,3 +8,6 @@ main{overflow-y:auto}
 main{background-color:#fffdf7;background-image:radial-gradient(#17171712 .7px,transparent 1px);background-size:8px 8px}
 
 header{background-color:#087bff;background-image:radial-gradient(#17171722 .8px,transparent 1px);background-size:8px 8px;app-region:drag;cursor:move}header button,input,button{app-region:no-drag}
+
+#close,#remove{background:#ef4444;color:#171717}
+#close:hover,#remove:hover{background:#dc2626;color:#fffdf7}

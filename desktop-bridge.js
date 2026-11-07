@@ -11,7 +11,7 @@
   const calls = { poster:'media-poster',mediaSource:'media-source',library:'library',startupGet:'startup-get',startupSet:'startup-set',beatArm:'beat-arm',configure:'library-configure',deleteFromLibrary:'library-delete',rename:'library-rename',addFolder:'add-folder',spawn:'spawn',stage:'stage',controlsGet:'controls-get',controlsAction:'controls-action',search:'workshop-search',item:'workshop-item',download:'download-item' };
   for (const [name, channel] of Object.entries(calls)) dance[name] = (...args) => invoke(channel, ...args);
   for (const [name, channel] of Object.entries({ beatUpdate:'beat-update',libraryModal:'library-modal' })) dance[name] = (...args) => send(channel, ...args);
-  for (const [name, channel] of Object.entries({ onBeat:'beat-state',onLibraryHidden:'library-hidden',onControls:'controls-state',onNativeError:'native-error',onPrepareProgress:'prepare-progress',onDownloadProgress:'download-progress',onStage:'dancers-changed' })) dance[name] = callback => on(channel, callback);
+  for (const [name, channel] of Object.entries({ onWorkshopUpdated:'workshop-updated',onBeat:'beat-state',onLibraryHidden:'library-hidden',onControls:'controls-state',onNativeError:'native-error',onPrepareProgress:'prepare-progress',onDownloadProgress:'download-progress',onStage:'dancers-changed' })) dance[name] = callback => on(channel, callback);
   // WASAPI loopback supplies float PCM; a silent MediaStream feeds the unchanged BPM/worklet pipeline.
   dance.captureAudio = async () => {
     const context = new AudioContext({ sampleRate: 48000 }); await context.resume();

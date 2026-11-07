@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('dance', {
   onControls: callback => ipcRenderer.on('controls-state', (_, state) => callback(state)),
   onTimeline: callback => ipcRenderer.on('timeline', (_, state) => callback(state)),
   onSync: callback => ipcRenderer.on('sync-state', (_, enabled) => callback(enabled)),
+  onWorkshopUpdated: callback => ipcRenderer.on('workshop-updated', (_, data) => callback(data)),
   search: options => ipcRenderer.invoke('workshop-search', options),
   item: id => ipcRenderer.invoke('workshop-item', id),
   download: id => ipcRenderer.invoke('download-item', id),

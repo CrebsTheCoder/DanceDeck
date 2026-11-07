@@ -38,7 +38,7 @@ internal sealed class DesktopApp : ApplicationContext
         Environment = CoreWebView2Environment.CreateAsync(null, profile, new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required"));
         tray = new NotifyIcon { Icon = new Icon(Path.Combine(root, "app", "assets", "icon.ico")), Text = "Dance Deck", Visible = true };
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowMain(); };
-        backend = new Process { StartInfo = new ProcessStartInfo(Path.Combine(root, "runtime", "node.exe")) { WorkingDirectory = Path.Combine(root, "app"), UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true }, EnableRaisingEvents = true };
+        backend = new Process { StartInfo = new ProcessStartInfo(Path.Combine(root, "runtime", "node.exe")) { WorkingDirectory = Path.Combine(root, "app"), UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8, StandardInputEncoding = new System.Text.UTF8Encoding(false) }, EnableRaisingEvents = true };
         backend.StartInfo.ArgumentList.Add(Path.Combine(root, "app", "desktop-entry.cjs")); foreach (var arg in args) backend.StartInfo.ArgumentList.Add(arg);
         backend.StartInfo.Environment["DANCEDECK_DESKTOP"] = "1"; backend.StartInfo.Environment["DANCEDECK_DESKTOP_EXE"] = System.Environment.ProcessPath!;
         backend.OutputDataReceived += (_, e) => { if (e.Data != null) Dispatch(() => _ = Handle(e.Data)); };
@@ -54,7 +54,7 @@ internal sealed class DesktopApp : ApplicationContext
     internal void Send(object value) { lock (writeLock) { try { if (!backend.HasExited) { backend.StandardInput.WriteLine(JsonSerializer.Serialize(value)); backend.StandardInput.Flush(); } } catch (IOException) { } } }
     object DesktopState() => new { cursor = new { x = Cursor.Position.X, y = Cursor.Position.Y }, displays = Screen.AllScreens.Select(s => new { bounds = Rect(s.Bounds), workArea = Rect(s.WorkingArea) }) };
     internal static object Rect(Rectangle r) => new { x = r.X, y = r.Y, width = r.Width, height = r.Height };
-    internal void WindowEvent(AppWindow w, string ev) => Send(new { type = "window", window = w.Id, @event = ev, state = new { bounds = Rect(w.Bounds), visible = w.Visible, focused = w.ContainsFocus, minimized = w.WindowState == FormWindowState.Minimized, hwnd = w.Handle.ToInt64().ToString() } });
+    internal void WindowEvent(AppWindow w, string ev) => Send(new { type = "window", window = w.Id, @event = ev, state = new { bounds = Rect(w.Bounds), visible = w.Visible, focused = Form.ActiveForm == w, minimized = w.WindowState == FormWindowState.Minimized, hwnd = w.Handle.ToInt64().ToString() } });
     internal void WindowClosed(AppWindow w) { windows.Remove(w.Id); Send(new { type = "window", window = w.Id, @event = "closed" }); }
     internal void Log(string text) { try { File.AppendAllText(Path.Combine(root, Testing ? "self-test.log" : "desktop.log"), DateTime.UtcNow.ToString("O") + " " + text + "\n"); } catch { } }
     internal void ShowMain() { var w = windows.Values.FirstOrDefault(w => w.Main); if (w != null) { w.Show(); w.WindowState = FormWindowState.Normal; w.Activate(); _ = w.EnsureView(); } }

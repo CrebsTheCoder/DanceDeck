@@ -29,3 +29,40 @@ test('visible library cards animate automatically within a budget and stop in th
   assert.equal(destroyed, 9); assert.equal(vm.runInContext('players.size', context), 0);
   vm.runInContext('setLibraryPaused(false)', context); assert.equal(rendered, 1);
 });
+
+test('restored previews use geometry even when browser visibility tracking is stale', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer.js'), 'utf8');
+  let callback, options, refreshed = 0;
+  const target = {};
+  const record = { poster: {}, item: {} };
+  const context = vm.createContext({
+    players: new Map([[target, record]]), libraryHidden: false,
+    IntersectionObserver: class { constructor(cb, opts) { callback = cb; options = opts; } },
+    refreshPreviews() { refreshed++; }, stopPreview() {},
+  });
+  vm.runInContext(source.slice(source.indexOf('const observerOptions'), source.indexOf('function cleanup()')), context);
+  callback([{ target, isIntersecting: true, intersectionRatio: 1, isVisible: false }]);
+  assert.equal(record.visible, true);
+  assert.equal(options.trackVisibility, undefined);
+  assert.equal(refreshed, 1);
+});
+
+test('download progress distinguishes waiting from measured completion', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer.js'), 'utf8');
+  const classes = new Set(), attributes = {}, styles = {};
+  const button = {
+    dataset: { progressLocal: 'false' },
+    classList: { add: c => classes.add(c), toggle: (c, on) => on ? classes.add(c) : classes.delete(c) },
+    style: { setProperty: (key, value) => styles[key] = value },
+    setAttribute: (key, value) => attributes[key] = value,
+  };
+  const context = vm.createContext({ button });
+  vm.runInContext(source.slice(source.indexOf('function paintProgress'), source.indexOf('function clearProgress')), context);
+  vm.runInContext('paintProgress(button, null)', context);
+  assert.equal(button.textContent, 'WAITING FOR STEAM...');
+  assert.ok(classes.has('progress-pending'));
+  vm.runInContext('paintProgress(button, 1)', context);
+  assert.equal(button.textContent, 'DOWNLOADING 100%');
+  assert.equal(styles['--progress'], '100%');
+  assert.equal(classes.has('progress-pending'), false);
+});

@@ -14,7 +14,7 @@ const assets = new Map(), dancers = new Map();
 const assetInfo = new Map(), hashJobs = new Map(), deleteJobs = new Map();
 let indexDirty = false, libraryModal = false;
 const workshopMetadata = new Map();
-const downloading = new Map();
+const downloading = new Map(), workshopRequests = new Map();
 let main, settings, settingsPath, mediaCache, nativeRenderer;
 function protectNativeUI() { nativeRenderer?.protect([libraryModal ? main : null, controlWindow]); }
 let controlWindow, controlTarget, controlAssetId, tray, quitting = false;
@@ -105,7 +105,7 @@ async function scan(folder, depth = 0) {
       assets.set(id, canonical);
       const info = assetInfo.get(id) || {};
       if (info.size !== stat.size || info.mtime !== stat.mtimeMs) delete info.hash;
-      Object.assign(info, { file: canonical, key, size: stat.size, mtime: stat.mtimeMs }); assetInfo.set(id, info);
+      Object.assign(info, { file: canonical, key, legacyIds, size: stat.size, mtime: stat.mtimeMs }); assetInfo.set(id, info);
       for (const legacy of legacyIds) {
         if (legacy !== id && settings.animations[legacy] && !settings.animations[id]) { settings.animations[id] = settings.animations[legacy]; indexDirty = true; }
         for (const record of settings.stage || []) if (legacy !== id && record.id === legacy) { record.id = id; indexDirty = true; }
@@ -170,6 +170,7 @@ app.whenReady().then(async () => {
   if (!Array.isArray(settings.folders)) settings.folders = [];
   settings.animations ||= {}; settings.hiddenAssets ||= [];
   if (Number.isFinite(settings.animationClock?.fps)) animationSync.fps = Math.max(1, Math.min(120, settings.animationClock.fps));
+  settings.workshopCache ||= {};
   settings.labels ||= {}; settings.deletedPaths ||= {}; settings.deletedContents ||= []; settings.fingerprints ||= {};
   if (!settings.originalTimingMigration) {
     for (const pref of Object.values(settings.animations)) if (pref.fps === 45) pref.fps = 0;
@@ -422,17 +423,38 @@ ipcMain.handle('stage', (_, action) => {
   }
   changed(); return state();
 });
-ipcMain.handle('workshop-search', async (_, options = {}) => {
-  const query = String(options.query || '').slice(0, 120);
-  const page = Math.max(1, Math.min(10000, Number(options.page) || 1));
+function workshopOptions(options = {}) {
+  return { query: String(options.query || '').trim().slice(0, 120), page: Math.max(1, Math.min(10000, Number(options.page) || 1)), sort: options.sort === 'popular' ? 'popular' : 'recent' };
+}
+async function fetchWorkshop(options) {
+  const { query, page, sort } = options;
   const url = new URL('https://steamcommunity.com/workshop/browse/');
-  url.search = new URLSearchParams({ appid: '3474900', searchtext: query, browsesort: options.sort === 'popular' ? 'trend' : 'mostrecent', section: 'readytouse', days: '-1', p: String(page), numperpage: '30', l: 'english' });
+  url.search = new URLSearchParams({ appid: '3474900', searchtext: query, browsesort: sort === 'popular' ? 'trend' : 'mostrecent', section: 'readytouse', days: '-1', p: String(page), numperpage: '30', l: 'english' });
   const response = await net.fetch(url.href, { signal: AbortSignal.timeout(15000) });
   if (!response.ok) throw new Error('Steam Workshop is unavailable. Try opening it in Steam.');
   const html = await response.text();
   const { ids, total } = parseWorkshopPage(html);
   if (!ids.length && /captcha|Access Denied/i.test(html)) throw new Error('Steam temporarily blocked the request. Try again shortly.');
   return { items: ids.length ? await details(ids) : [], page, total, hasMore: total === null ? ids.length >= 30 : page * 30 < total };
+}
+ipcMain.handle('workshop-search', (event, input = {}) => {
+  const options = workshopOptions(input), key = JSON.stringify(options);
+  const cached = settings.workshopCache[key];
+  if (!workshopRequests.has(key)) {
+    const job = fetchWorkshop(options).then(async result => {
+      const changed = JSON.stringify(cached?.result) !== JSON.stringify(result);
+      settings.workshopCache[key] = { result, checked: Date.now() };
+      const oldest = Object.keys(settings.workshopCache).sort((a, b) => settings.workshopCache[b].checked - settings.workshopCache[a].checked);
+      for (const old of oldest.slice(40)) delete settings.workshopCache[old];
+      await save();
+      if (changed && !event.sender.isDestroyed()) event.sender.send('workshop-updated', { options, result });
+      return result;
+    }).finally(() => workshopRequests.delete(key));
+    workshopRequests.set(key, job);
+    // A failed background check must leave the last successful page available.
+    job.catch(() => {});
+  }
+  return cached ? cached.result : workshopRequests.get(key);
 });
 ipcMain.handle('workshop-item', (_, id) => /^\d{1,20}$/.test(String(id)) ? details([String(id)]) : Promise.reject(new Error('Enter the numeric Workshop item ID.')));
 ipcMain.handle('download-item', async (event, id) => {
@@ -450,6 +472,19 @@ ipcMain.handle('download-item', async (event, id) => {
     const root = path.dirname(folder);
     if (!settings.folders.includes(root)) { settings.folders.push(root); await save(); }
     const files = await scan(folder);
+    // An explicit re-download restores the user's choice, including content tombstones.
+    const restoredIds = new Set(), restoredPaths = new Set(), restoredHashes = new Set();
+    for (const file of files) {
+      const info = assetInfo.get(file.id);
+      restoredIds.add(file.id); restoredIds.add(digest(info.file));
+      for (const legacy of info.legacyIds || []) restoredIds.add(legacy);
+      restoredPaths.add(info.key);
+      info.hash = await fileHash(info); if (info.hash) restoredHashes.add(info.hash);
+    }
+    settings.hiddenAssets = settings.hiddenAssets.filter(id => !restoredIds.has(id));
+    for (const key of restoredPaths) delete settings.deletedPaths[key];
+    settings.deletedContents = settings.deletedContents.filter(hash => !restoredHashes.has(hash));
+    await save();
     return { count: files.length, formats: [...new Set(files.map(file => file.format))] };
   } finally { downloading.delete(String(id)); }
   })();

@@ -18,7 +18,7 @@ body,button,summary,nav,label{-webkit-user-select:none;user-select:none}input,te
 .item-options button+button{background:#c7fb65}.item-options .delete-item{background:#087bff}#renameDialog{width:min(430px,90vw);padding:24px;border:3px solid #171717;background:#f5f0e6;box-shadow:8px 8px #171717}#renameDialog::backdrop{background:rgba(23,23,23,.45)}#renameDialog h2{font-size:20px;margin:0 0 22px;letter-spacing:-.5px}#renameDialog label{display:block;font-size:12px;font-weight:bold;margin-bottom:8px}#renameValue{width:100%;padding:12px;border:2px solid;background:#fffdf7;font:16px Arial;box-shadow:3px 3px #171717}.rename-actions{display:flex;justify-content:flex-end;gap:14px;margin-top:24px}#renameSave{background:#c7fb65}#renameError{font-size:12px;color:#8b2114;margin-top:12px}
 
 .card button.loading-progress:disabled{opacity:1;position:relative;isolation:isolate;overflow:hidden;background:#eae5db;cursor:wait}
-.loading-progress::before{content:"";position:absolute;inset:0 auto 0 0;width:var(--progress,2%);background:linear-gradient(90deg,rgba(139,210,54,.16),rgba(139,210,54,var(--progress-alpha,.14)));z-index:-1;transition:width .3s ease,background .3s ease;pointer-events:none}
+.loading-progress::before{content:"";position:absolute;inset:0 auto 0 0;width:var(--progress,2%);background:#8bd236;z-index:-1;transition:width .3s ease,background .3s ease;pointer-events:none}
 @media(prefers-reduced-motion:reduce){.loading-progress::before{transition:none}}
 
 /* Rounded, raised controls, following the lake-trees button treatment. */
@@ -63,3 +63,7 @@ nav{background-color:#087bff;background-image:radial-gradient(#17171722 .8px,tra
 .item-menu summary:hover{background:#f1ece2}
 
 nav .active:hover:not(:disabled){background:#e9563b}
+
+#clear,.item-options .delete-item{background:#ef4444;color:#171717}
+#clear:hover,.item-options .delete-item:hover{background:#dc2626;color:#fffdf7}
+.loading-progress.progress-pending::before{width:100%;background:repeating-linear-gradient(110deg,#c7fb65 0 12px,#eae5db 12px 24px);opacity:.45}

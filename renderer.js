@@ -1,21 +1,28 @@
 const $ = id => document.getElementById(id);
 let items = [], mode = 'local', page = 1, total = null, hasMore = false, request = 0, timer, signature = '';
+const workshopPages = new Map();
+let workshopKey = '';
 const activeDownloads = new Map(), activePreparations = new Map();
 function paintProgress(button, value) {
+  const measured = Number.isFinite(value);
+  value = measured ? Math.max(0, Math.min(1, value)) : 0;
   button.classList.add('loading-progress'); button.disabled = true;
+  button.classList.toggle('progress-pending', !measured);
   button.style.setProperty('--progress', `${Math.round(value * 100)}%`);
   button.style.setProperty('--progress-alpha', String(.12 + .48 * value));
   button.setAttribute('aria-busy', 'true');
-  button.textContent = `${button.dataset.progressLocal === 'true' ? 'PREPARING' : 'DOWNLOADING'} ${Math.round(value * 100)}%`;
+  button.textContent = measured ? `${button.dataset.progressLocal === 'true' ? 'PREPARING' : 'DOWNLOADING'} ${Math.round(value * 100)}%` : 'WAITING FOR STEAM...';
+  button.setAttribute('aria-label', button.textContent);
 }
 function clearProgress(button) {
-  button.classList.remove('loading-progress'); button.disabled = false;
+  button.classList.remove('loading-progress', 'progress-pending');
+  button.removeAttribute('aria-label'); button.disabled = false;
   button.removeAttribute('aria-busy');
 }
 function updateProgress(id, value, local) {
   const state = local ? activePreparations : activeDownloads;
   if (!state.has(id)) return;
-  value = Math.max(state.get(id), Math.min(.98, value)); state.set(id, value);
+  value = Math.max(state.get(id) ?? 0, Math.min(1, value)); state.set(id, value);
   for (const button of document.querySelectorAll('[data-progress-id]')) {
     if (button.dataset.progressId === String(id) && button.dataset.progressLocal === String(local)) paintProgress(button, value);
   }
@@ -72,11 +79,11 @@ async function startPreview(record, host) {
   }
 }
 const observerOptions = { rootMargin: '0px', threshold: .1 };
-if ('isVisible' in IntersectionObserverEntry.prototype) Object.assign(observerOptions, { trackVisibility: true, delay: 250 });
+// Geometric intersection is reliable across minimize/restore and occlusion changes.
 const observer = new IntersectionObserver(entries => {
   for (const entry of entries) {
     const record = players.get(entry.target); if (!record || libraryHidden) continue;
-    record.visible = entry.isIntersecting && entry.intersectionRatio >= .1 && entry.isVisible !== false;
+    record.visible = entry.isIntersecting && entry.intersectionRatio >= .1;
     if (record.visible && !record.poster && !record.pending) {
       record.pending = true;
       window.dance.poster(record.item.id).then(url => {
@@ -145,7 +152,7 @@ function render() {
     button.onclick = () => run(async () => {
       if (local) { activePreparations.set(item.id, .02); paintProgress(button, .02); try { await window.dance.spawn(item.id); notice(''); } finally { activePreparations.delete(item.id); clearProgress(button); button.textContent = 'ADD TO DESKTOP'; for (const other of document.querySelectorAll('[data-progress-id]')) if (other.dataset.progressId === String(item.id) && other.dataset.progressLocal === 'true') { clearProgress(other); other.textContent = 'ADD TO DESKTOP'; } } }
       else {
-        activeDownloads.set(item.id, .02); render(); notice(`${activeDownloads.size} pack downloads running`);
+        activeDownloads.set(item.id, null); render(); notice(`${activeDownloads.size} pack downloads running`);
         try { const result = await window.dance.download(item.id); item.formats = result.formats; notice(result.count ? `Downloaded \u00b7 ${result.count} animations added to My Library.` : 'Downloaded. No playable images or MP4/WebM videos were found in this pack.'); }
         finally { activeDownloads.delete(item.id); render(); if (activeDownloads.size) notice(`${activeDownloads.size} pack downloads running`); }
       }
@@ -175,23 +182,45 @@ async function load(silent = false) {
   if (!silent) notice('');
 }
 function tab(next) {
+  if (mode === next) return;
   libraryRevision++;
   request++; mode = next; items = []; signature = ''; page = 1; $('search').value = '';
   if (mode === 'steam') beginWorkshop();
   $('localTab').classList.toggle('active', mode === 'local'); $('steamTab').classList.toggle('active', mode === 'steam');
-  $('find').hidden = $('sort').hidden = mode === 'local'; notice(''); render();
+  $('find').hidden = $('sort').hidden = mode === 'local'; notice(''); if (mode === 'local') render();
   run(mode === 'local' ? load : () => searchSteam(1));
 }
-async function searchSteam(nextPage = 1) {
-  const token = ++request; beginWorkshop(); items = []; render(); notice('');
-  const result = await window.dance.search({ query: $('search').value.trim(), page: nextPage, sort: $('sort').value });
-  if (token !== request || mode !== 'steam') return;
-  items = result.items; page = result.page; total = result.total; hasMore = result.hasMore;
-  render(); notice('');
+function searchOptions(nextPage) {
+  return { query: $('search').value.trim().slice(0, 120), page: nextPage, sort: $('sort').value === 'popular' ? 'popular' : 'recent' };
 }
+function showWorkshop(result) {
+  const changed = JSON.stringify([items, page, total, hasMore]) !== JSON.stringify([result.items, result.page, result.total, result.hasMore]);
+  items = result.items; page = result.page; total = result.total; hasMore = result.hasMore;
+  if (changed) render();
+}
+async function searchSteam(nextPage = 1) {
+  const token = ++request, options = searchOptions(nextPage), key = JSON.stringify(options);
+  const cached = workshopPages.get(key), samePage = workshopKey === key;
+  workshopKey = key;
+  if (cached) showWorkshop(cached);
+  else if (!samePage || !items.length) { beginWorkshop(); items = []; render(); }
+  try {
+    const result = await window.dance.search(options);
+    workshopPages.set(key, result);
+    if (token !== request || mode !== 'steam') return;
+    showWorkshop(result); notice('');
+  } catch (error) {
+    if (token === request && mode === 'steam' && !cached && !items.length) throw error;
+  }
+}
+window.dance.onWorkshopUpdated(({ options, result }) => {
+  const key = JSON.stringify(options); workshopPages.set(key, result);
+  if (mode === 'steam' && workshopKey === key) showWorkshop(result);
+});
+setInterval(() => { if (mode === 'steam' && !document.hidden && !libraryHidden) run(() => searchSteam(page)); }, 60000);
 $('add').onclick = () => run(async () => { await window.dance.addFolder(); if (mode !== 'local') tab('local'); else { signature = ''; await load(); } });
 $('localTab').onclick = () => tab('local'); $('steamTab').onclick = () => tab('steam');
-$('search').oninput = () => { clearTimeout(timer); if (mode === 'local') render(); else { request++; beginWorkshop(); items = []; render(); timer = setTimeout(() => run(() => searchSteam(1)), 450); } };
+$('search').oninput = () => { clearTimeout(timer); if (mode === 'local') render(); else { request++; timer = setTimeout(() => run(() => searchSteam(1)), 450); } };
 $('search').onkeydown = event => { if (event.key === 'Enter' && mode === 'steam') { clearTimeout(timer); run(() => searchSteam(1)); } };
 $('find').onclick = () => { clearTimeout(timer); run(() => searchSteam(1)); };
 $('sort').onchange = () => run(() => searchSteam(1));

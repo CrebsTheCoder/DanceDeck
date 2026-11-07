@@ -182,12 +182,13 @@ sealed class Dancer : IDisposable
     }
     public void SetBeat(bool enabled, double rate) {
         double now = Host.Now; BeatEnabled = enabled; BeatRate = Math.Clamp(rate, .5, 2);
-        ownClock.SetRate(IndependentRate, now); Host.ConfigureBeat(enabled, BeatRate, now);
+        ownClock.SetRate(IndependentRate, now); if (Shared) Host.ConfigureBeat(enabled, BeatRate, now);
     }
     public void SetFPS(double fps) { TargetFPS = fps; ownClock.SetRate(IndependentRate, Host.Now); }
     public void SetTimeline(bool enabled, double epoch, double fps) {
         double now = Host.Now; bool wasShared = Shared, reset = wasShared && enabled && Epoch != epoch;
         if (enabled) {
+            Host.ConfigureBeat(BeatEnabled, BeatRate, now);
             Host.ConfigureGroup(epoch, fps, now); Shared = true; SharedFPS = fps; Epoch = epoch;
             if (reset) Restart();
             else if (!wasShared) {
@@ -195,7 +196,7 @@ sealed class Dancer : IDisposable
                 if (count > 1 && Current != null) {
                     int desired = (int)(Host.GroupClock.Position % count), current = Current.Index % count;
                     int forward = (desired - current + count) % count;
-                    if (desired + 8 < forward) { Restart(); return; }
+                    if (forward > 8) { Restart(); return; }
                 }
                 sharedOffset = count > 1 && Current != null ? Math.Floor((Host.GroupClock.Position - Current.Index) / count) * count : 0;
                 sharedNext = (Current?.Index ?? -1) + sharedOffset + 1;
@@ -205,7 +206,9 @@ sealed class Dancer : IDisposable
         }
     }
     public void Restart() {
-        Decode.Dispose(); Decode = new Decoder(Host.Ffmpeg, sourceFile);
+        int count = Decode.FrameCount; double sourceFPS = Decode.FPS;
+        int startFrame = Shared && count > 1 ? (int)(Host.GroupClock.Position % count) : 0;
+        Decode.Dispose(); Decode = new Decoder(Host.Ffmpeg, sourceFile, startFrame, sourceFPS);
         firstDecoded = true; sourceEnd = sharedNext = sharedOffset = 0;
         // Keep the current texture visible until the new decoder supplies frame zero.
     }
@@ -225,7 +228,7 @@ sealed class Dancer : IDisposable
             if (firstDecoded) {
                 firstDecoded = false; sourceEnd = 0;
                 if (!Shared) ownClock.Reset(now);
-                else if (Decode.FrameCount > 1) sharedOffset = Math.Floor(Host.GroupClock.Position / Decode.FrameCount) * Decode.FrameCount;
+                else if (Decode.FrameCount > 1) sharedOffset = Math.Floor((Host.GroupClock.Position - frame.Index) / Decode.FrameCount) * Decode.FrameCount;
             }
             latest?.Dispose(); latest = frame; consumed++;
             sourceEnd += frame.Duration; sharedNext = frame.Index + sharedOffset + 1;
