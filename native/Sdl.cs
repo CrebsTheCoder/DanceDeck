@@ -1,0 +1,74 @@
+using System.Runtime.InteropServices;
+
+static class Sdl
+{
+    const string Lib = "SDL3.dll";
+    [DllImport(Lib)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_Init(uint flags);
+    [DllImport(Lib)] public static extern void SDL_Quit();
+    [DllImport(Lib)] public static extern nint SDL_GetError();
+    [DllImport(Lib)] public static extern uint SDL_CreateProperties();
+    [DllImport(Lib)] public static extern void SDL_DestroyProperties(uint props);
+    [DllImport(Lib)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_SetBooleanProperty(uint p, string key, [MarshalAs(UnmanagedType.I1)] bool value);
+    [DllImport(Lib)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_SetNumberProperty(uint p, string key, long value);
+    [DllImport(Lib)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_SetStringProperty(uint p, string key, string value);
+    [DllImport(Lib)] public static extern nint SDL_GetPointerProperty(uint p, string key, nint fallback);
+    [DllImport(Lib)] public static extern uint SDL_GetWindowProperties(nint window);
+    [DllImport(Lib)] public static extern nint SDL_CreateWindowWithProperties(uint props);
+    [DllImport(Lib)] public static extern void SDL_DestroyWindow(nint window);
+    [DllImport(Lib)] public static extern uint SDL_GetWindowID(nint window);
+    [DllImport(Lib)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_SetWindowSize(nint window, int w, int h);
+    [DllImport(Lib)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_SetWindowPosition(nint window, int x, int y);
+    [DllImport(Lib)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_ShowWindow(nint window);
+    [DllImport(Lib)] public static extern nint SDL_CreateRenderer(nint window, string? name);
+    [DllImport(Lib)] public static extern nint SDL_GetRendererName(nint renderer);
+    [DllImport(Lib)] public static extern void SDL_DestroyRenderer(nint renderer);
+    [DllImport(Lib)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_SetRenderVSync(nint renderer, int vsync);
+    [DllImport(Lib)] public static extern nint SDL_CreateTexture(nint renderer, uint format, int access, int w, int h);
+    [DllImport(Lib)] public static extern void SDL_DestroyTexture(nint texture);
+    [DllImport(Lib)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_UpdateTexture(nint texture, nint rect, nint pixels, int pitch);
+    [DllImport(Lib)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_SetTextureBlendMode(nint texture, uint blend);
+    [DllImport(Lib)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_SetTextureScaleMode(nint texture, int mode);
+    [DllImport(Lib)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_SetTextureAlphaModFloat(nint texture, float alpha);
+    [DllImport(Lib)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_SetRenderDrawColor(nint renderer, byte r, byte g, byte b, byte a);
+    [DllImport(Lib)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_RenderClear(nint renderer);
+    [DllImport(Lib)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_RenderTextureRotated(nint renderer, nint texture, nint src, ref Rect dst, double angle, nint center, int flip);
+    [DllImport(Lib)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_RenderRect(nint renderer, ref Rect rect);
+    [DllImport(Lib)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_RenderDebugText(nint renderer, float x, float y, string text);
+    [DllImport(Lib)] public static extern nint SDL_RenderReadPixels(nint renderer, nint rect);
+    [DllImport(Lib)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_SaveBMP(nint surface, string file);
+    [DllImport(Lib)] public static extern void SDL_DestroySurface(nint surface);
+    [DllImport(Lib)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_RenderPresent(nint renderer);
+    [DllImport(Lib)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_PollEvent(out Event ev);
+    [StructLayout(LayoutKind.Sequential)] public struct Rect { public float x, y, w, h; }
+    [StructLayout(LayoutKind.Explicit, Size = 128)] public struct Event { [FieldOffset(0)] public uint type; [FieldOffset(16)] public uint windowId; }
+    public static string Error => Marshal.PtrToStringUTF8(SDL_GetError()) ?? "SDL error";
+    public static void Require(bool ok) { if (!ok) throw new InvalidOperationException(Error); }
+}
+
+static class Win
+{
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+    public delegate nint WndProc(nint hwnd, uint msg, nint w, nint l);
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int x, y; }
+    [StructLayout(LayoutKind.Sequential)] public struct Rect { public int left, top, right, bottom; }
+    [DllImport("user32.dll")] public static extern nint SetWindowLongPtrW(nint hwnd, int index, nint value);
+    [DllImport("user32.dll")] public static extern nint GetWindowLongPtrW(nint hwnd, int index);
+    [DllImport("user32.dll")] public static extern nint CallWindowProcW(nint previous, nint hwnd, uint msg, nint w, nint l);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int w, int h, uint flags);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(nint hwnd, out Rect rect);
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out Point point);
+    [DllImport("user32.dll")] public static extern nint SetCapture(nint hwnd);
+    [DllImport("user32.dll")] public static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] public static extern bool IsWindow(nint hwnd);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(nint context);
+    [DllImport("user32.dll", SetLastError = true)] public static extern bool SetLayeredWindowAttributes(nint hwnd, uint key, byte alpha, uint flags);
+    [DllImport("user32.dll")] public static extern nint WindowFromPoint(Point point);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern nint CreateWindowExW(uint exStyle, string className, string title, uint style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
+    [DllImport("user32.dll")] public static extern bool DestroyWindow(nint hwnd);
+    [DllImport("user32.dll")] public static extern nint GetDC(nint hwnd);
+    [DllImport("user32.dll")] public static extern int ReleaseDC(nint hwnd, nint dc);
+    [DllImport("gdi32.dll")] public static extern uint GetPixel(nint dc, int x, int y);
+    [DllImport("dwmapi.dll")] public static extern int DwmFlush();
+    public static nint Topmost => new(-1);
+}

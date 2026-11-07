@@ -1,0 +1,229 @@
+const $ = id => document.getElementById(id);
+let items = [], mode = 'local', page = 1, total = null, hasMore = false, request = 0, timer, signature = '';
+const activeDownloads = new Map(), activePreparations = new Map();
+function paintProgress(button, value) {
+  button.classList.add('loading-progress'); button.disabled = true;
+  button.style.setProperty('--progress', `${Math.round(value * 100)}%`);
+  button.style.setProperty('--progress-alpha', String(.12 + .48 * value));
+  button.setAttribute('aria-busy', 'true');
+  button.textContent = `${button.dataset.progressLocal === 'true' ? 'PREPARING' : 'DOWNLOADING'} ${Math.round(value * 100)}%`;
+}
+function clearProgress(button) {
+  button.classList.remove('loading-progress'); button.disabled = false;
+  button.removeAttribute('aria-busy');
+}
+function updateProgress(id, value, local) {
+  const state = local ? activePreparations : activeDownloads;
+  if (!state.has(id)) return;
+  value = Math.max(state.get(id), Math.min(.98, value)); state.set(id, value);
+  for (const button of document.querySelectorAll('[data-progress-id]')) {
+    if (button.dataset.progressId === String(id) && button.dataset.progressLocal === String(local)) paintProgress(button, value);
+  }
+}
+let libraryRevision = 0, mutations = 0;
+async function mutateLibrary(operation) {
+  mutations++; libraryRevision++; cleanup();
+  try { return await operation(); }
+  finally { mutations--; if (!mutations) { signature = ''; await load(); } }
+}
+const players = new Map();
+let libraryHidden = !document.hasFocus();
+let workshopStarted = 0, emptyTimer;
+function beginWorkshop() {
+  workshopStarted = performance.now(); clearTimeout(emptyTimer);
+  emptyTimer = setTimeout(() => { if (mode === 'steam' && !items.length) render(); }, 5010);
+}
+function notice(text) { $('notice').textContent = text; }
+async function run(fn) { try { await fn(); } catch (error) { notice(error.message || 'Please try again.'); } }
+const previewLimit = 8;
+function stopPreview(record) {
+  clearTimeout(record.hoverTimer); record.generation = (record.generation || 0) + 1;
+  record.player?.destroy(); record.player = null;
+  if (record.poster) record.poster.hidden = false;
+}
+function refreshPreviews() {
+  if (libraryHidden || document.hidden) return;
+  const visible = [...players.entries()].filter(([, record]) => record.visible && !record.failed);
+  visible.sort((a, b) => Number(!!b[1].hovering) - Number(!!a[1].hovering));
+  const wanted = new Set(visible.slice(0, previewLimit).map(([, record]) => record));
+  for (const [host, record] of players) {
+    record.wanted = wanted.has(record);
+    if (record.wanted && !record.player && !record.previewPending) startPreview(record, host);
+    else if (!record.wanted && (record.player || record.previewPending)) stopPreview(record);
+  }
+}
+async function startPreview(record, host) {
+  if (record.previewPending || libraryHidden) return;
+  record.previewPending = true;
+  const generation = record.generation || 0;
+  try {
+    const media = await window.dance.mediaSource(record.item.id, true);
+    if (!media || generation !== (record.generation || 0) || !record.wanted || players.get(host) !== record || libraryHidden || document.hidden) return;
+    record.player = new AnimationPlayer(host, media.url, media.format, { fps: record.item.fps ?? 0, maxSize: 260, mediaInfo: media });
+    await record.player.start();
+    if (record.poster && record.player && !record.player.error) record.poster.hidden = true;
+  } catch (error) {
+    if (players.get(host) === record && !libraryHidden && error.message !== 'Preview paused.') { host.title = error.message; record.failed = true; }
+  } finally {
+    record.previewPending = false;
+    if (players.get(host) === record && !libraryHidden) {
+      clearTimeout(record.retryTimer); record.retryTimer = setTimeout(refreshPreviews, 800);
+    }
+  }
+}
+const observerOptions = { rootMargin: '0px', threshold: .1 };
+if ('isVisible' in IntersectionObserverEntry.prototype) Object.assign(observerOptions, { trackVisibility: true, delay: 250 });
+const observer = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    const record = players.get(entry.target); if (!record || libraryHidden) continue;
+    record.visible = entry.isIntersecting && entry.intersectionRatio >= .1 && entry.isVisible !== false;
+    if (record.visible && !record.poster && !record.pending) {
+      record.pending = true;
+      window.dance.poster(record.item.id).then(url => {
+        if (!url || players.get(entry.target) !== record || libraryHidden) return;
+        const img = new Image(); img.src = url; img.alt = record.item.name; record.poster = img;
+        img.hidden = !!record.player && !record.player.error; entry.target.prepend(img);
+      }).catch(error => { entry.target.title = error.message; }).finally(() => record.pending = false);
+    } else if (!record.visible) { stopPreview(record); record.poster?.remove(); record.poster = null; }
+  }
+  refreshPreviews();
+}, observerOptions);
+function cleanup() { observer.disconnect(); for (const record of players.values()) { clearTimeout(record.retryTimer); stopPreview(record); } players.clear(); }
+function setLibraryPaused(paused) {
+  paused = paused || document.hidden || !document.hasFocus();
+  if (libraryHidden === paused) return;
+  libraryHidden = paused;
+  if (paused) {
+    cleanup();
+    // Freeze remote animated thumbnails as well as local video previews.
+    for (const img of document.querySelectorAll('.preview img[src^="https:"]')) {
+      const canvas = document.createElement('canvas');
+      const factor = Math.min(1, 256 / Math.max(img.naturalWidth || 256, img.naturalHeight || 256));
+      canvas.width = Math.max(1, Math.round((img.naturalWidth || 256) * factor));
+      canvas.height = Math.max(1, Math.round((img.naturalHeight || 256) * factor));
+      try { if (img.complete && img.naturalWidth) canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height); } catch {}
+      img.removeAttribute('src'); img.replaceWith(canvas);
+    }
+  } else render();
+}
+function render() {
+  if (libraryHidden || document.hidden) return;
+  cleanup(); $('grid').replaceChildren();
+  const filtered = mode === 'local' ? items.filter(i => i.name.toLowerCase().includes($('search').value.toLowerCase())) : items;
+  if (!filtered.length) {
+    const empty = document.createElement('div'); empty.className = 'empty';
+    empty.textContent = mode === 'local' ? 'No matching animations. Add a folder to get started.' : performance.now() - workshopStarted < 5000 ? 'Loading\u2026' : "Hey it's empty. Try finding something else!";
+    $('grid').append(empty);
+  }
+  for (const item of filtered) {
+    const card = document.createElement('article'); card.className = 'card';
+    const preview = document.createElement('div'); preview.className = 'preview';
+    if (item.url) {
+      const record = { item, player: null }; players.set(preview, record); observer.observe(preview);
+      preview.onmouseenter = () => { record.hovering = true; refreshPreviews(); };
+      preview.onmouseleave = () => { record.hovering = false; refreshPreviews(); };
+    }
+    else if (item.preview) {
+      const img = document.createElement('img'); img.src = item.preview; img.alt = item.title; img.loading = 'lazy'; img.decoding = 'async';
+      img.onerror = () => { img.remove(); preview.append(document.createTextNode('NO PREVIEW')); };
+      preview.append(img);
+    }
+    const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = item.format || item.formats?.join(' / ') || ''; tag.hidden = !tag.textContent; preview.append(tag);
+    const fps = document.createElement('span'); fps.className = 'fps'; fps.textContent = item.url ? item.fps === 0 ? 'ORIGINAL TIMING' : `${item.fps ?? 45} FPS` : ''; fps.hidden = !fps.textContent; preview.append(fps);
+    preview.addEventListener('animation-info', event => { tag.textContent = event.detail.format; fps.textContent = event.detail.frames > 1 ? event.detail.fps ? `${event.detail.fps} FPS` : 'ORIGINAL TIMING' : 'STILL IMAGE'; });
+    const body = document.createElement('div'); body.className = 'card-body';
+    const title = document.createElement('h3'); title.textContent = item.name || item.title; title.title = title.textContent;
+    const stats = document.createElement('small'); stats.className = 'stats';
+    stats.textContent = item.subscribers !== null && item.subscribers !== undefined ? `${item.subscribers.toLocaleString()} subscribers${item.bytes ? ` \u00b7 ${(item.bytes / 1048576).toFixed(1)} MB` : ''}` : item.bytes ? `${(item.bytes / 1048576).toFixed(1)} MB` : '';
+    stats.title = 'Steam subscriber count; not a count of file downloads.';
+    const button = document.createElement('button'); button.textContent = mode === 'local' ? 'ADD TO DESKTOP' : activeDownloads.has(item.id) ? 'DOWNLOADING\u2026' : 'DOWNLOAD';
+    if (mode !== 'local' && activeDownloads.has(item.id)) button.disabled = true;
+    const local = mode === 'local';
+    button.dataset.progressId = item.id; button.dataset.progressLocal = String(local);
+    const pending = local ? activePreparations : activeDownloads;
+    if (pending.has(item.id)) { paintProgress(button, pending.get(item.id)); }
+    button.onclick = () => run(async () => {
+      if (local) { activePreparations.set(item.id, .02); paintProgress(button, .02); try { await window.dance.spawn(item.id); notice(''); } finally { activePreparations.delete(item.id); clearProgress(button); button.textContent = 'ADD TO DESKTOP'; for (const other of document.querySelectorAll('[data-progress-id]')) if (other.dataset.progressId === String(item.id) && other.dataset.progressLocal === 'true') { clearProgress(other); other.textContent = 'ADD TO DESKTOP'; } } }
+      else {
+        activeDownloads.set(item.id, .02); render(); notice(`${activeDownloads.size} pack downloads running`);
+        try { const result = await window.dance.download(item.id); item.formats = result.formats; notice(result.count ? `Downloaded \u00b7 ${result.count} animations added to My Library.` : 'Downloaded. No playable images or MP4/WebM videos were found in this pack.'); }
+        finally { activeDownloads.delete(item.id); render(); if (activeDownloads.size) notice(`${activeDownloads.size} pack downloads running`); }
+      }
+    });
+    const heading = document.createElement('div'); heading.className = 'card-heading'; heading.append(title);
+    if (local) {
+      const menu = document.createElement('details'); menu.className = 'item-menu';
+      const toggle = document.createElement('summary'); toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>'; toggle.title = 'Animation options'; toggle.setAttribute('aria-label', `Options for ${item.name}`);
+      const options = document.createElement('div'); options.className = 'item-options';
+      const configure = document.createElement('button'); configure.textContent = 'Configure'; configure.onclick = () => { menu.open = false; run(() => window.dance.configure(item.id)); };
+      const rename = document.createElement('button'); rename.textContent = 'Rename'; rename.onclick = () => { menu.open = false; $('renameDialog').dataset.assetId = item.id; $('renameValue').value = item.name; $('renameError').textContent = ''; $('renameDialog').showModal(); window.dance.libraryModal(true); $('renameValue').focus(); $('renameValue').select(); };
+      const remove = document.createElement('button'); remove.className = 'delete-item'; remove.textContent = 'Delete'; remove.title = 'Move this file to the Recycle Bin'; remove.onclick = () => run(async () => { menu.open = false; await mutateLibrary(() => window.dance.deleteFromLibrary(item.id)); notice('Moved to the Recycle Bin.'); });
+      options.append(configure, rename, remove); menu.append(toggle, options); heading.append(menu);
+    }
+    body.append(heading, stats, button); card.append(preview, body); $('grid').append(card);
+  }
+  $('pager').hidden = mode !== 'steam';
+  $('previous').disabled = page <= 1; $('next').disabled = !hasMore;
+  $('pageLabel').textContent = `PAGE ${page}${total !== null ? ` / ${Math.max(1, Math.ceil(total / 30))} \u00b7 ${total.toLocaleString()} ITEMS` : ''}`;
+}
+async function load(silent = false) {
+  if (mutations || mode !== 'local') return;
+  const revision = ++libraryRevision;
+  const data = await window.dance.library(); if (revision !== libraryRevision || mutations || mode !== 'local') return;
+  const next = JSON.stringify(data.map(i => [i.id, i.name, i.fps]));
+  if (next !== signature) { items = data; signature = next; render(); }
+  if (!silent) notice('');
+}
+function tab(next) {
+  libraryRevision++;
+  request++; mode = next; items = []; signature = ''; page = 1; $('search').value = '';
+  if (mode === 'steam') beginWorkshop();
+  $('localTab').classList.toggle('active', mode === 'local'); $('steamTab').classList.toggle('active', mode === 'steam');
+  $('find').hidden = $('sort').hidden = mode === 'local'; notice(''); render();
+  run(mode === 'local' ? load : () => searchSteam(1));
+}
+async function searchSteam(nextPage = 1) {
+  const token = ++request; beginWorkshop(); items = []; render(); notice('');
+  const result = await window.dance.search({ query: $('search').value.trim(), page: nextPage, sort: $('sort').value });
+  if (token !== request || mode !== 'steam') return;
+  items = result.items; page = result.page; total = result.total; hasMore = result.hasMore;
+  render(); notice('');
+}
+$('add').onclick = () => run(async () => { await window.dance.addFolder(); if (mode !== 'local') tab('local'); else { signature = ''; await load(); } });
+$('localTab').onclick = () => tab('local'); $('steamTab').onclick = () => tab('steam');
+$('search').oninput = () => { clearTimeout(timer); if (mode === 'local') render(); else { request++; beginWorkshop(); items = []; render(); timer = setTimeout(() => run(() => searchSteam(1)), 450); } };
+$('search').onkeydown = event => { if (event.key === 'Enter' && mode === 'steam') { clearTimeout(timer); run(() => searchSteam(1)); } };
+$('find').onclick = () => { clearTimeout(timer); run(() => searchSteam(1)); };
+$('sort').onchange = () => run(() => searchSteam(1));
+$('previous').onclick = () => run(() => searchSteam(page - 1)); $('next').onclick = () => run(() => searchSteam(page + 1));
+for (const action of ['unlock', 'clear']) $(action).onclick = () => run(async () => { $('settings').open = false; await window.dance.stage(action); notice(''); });
+window.dance.onStage(data => { $('count').textContent = data.length; });
+document.addEventListener('click', event => { if (!$('settings').contains(event.target)) $('settings').open = false; });
+document.addEventListener('keydown', event => { if (event.key === 'Escape') $('settings').open = false; });
+window.dance.onPrepareProgress(data => updateProgress(data.id, data.progress, true));
+window.dance.onDownloadProgress(data => { if (activeDownloads.has(data.id)) { const percent = data.message.match(/(\d+)%/); if (percent) updateProgress(data.id, Number(percent[1]) / 100, false); notice(`${activeDownloads.size} downloading \u00b7 ${data.message}`); } });
+window.addEventListener('focus', () => { if (mode === 'local') run(() => load(true)); });
+window.dance.onLibraryHidden(setLibraryPaused);
+window.dance.onNativeError(message => notice(message));
+document.addEventListener('visibilitychange', () => setLibraryPaused(document.hidden));
+window.addEventListener('blur', () => setLibraryPaused(true));
+window.addEventListener('focus', () => setLibraryPaused(false));
+setInterval(() => { if (mode === 'local' && !document.hidden && !libraryHidden) run(() => load(true)); }, 5000);
+run(load);
+async function readStartup() { $('startup').checked = await window.dance.startupGet(); }
+$('startup').onchange = async () => {
+  const input = $('startup'); input.disabled = true;
+  try { input.checked = await window.dance.startupSet(input.checked); }
+  catch (error) { notice(error.message); await readStartup(); }
+  finally { input.disabled = false; }
+};
+$('settings').addEventListener('toggle', () => { if ($('settings').open) run(readStartup); });
+run(readStartup);
+$('renameCancel').onclick = () => $('renameDialog').close();
+$('renameDialog').addEventListener('close', () => window.dance.libraryModal(false));
+$('renameForm').onsubmit = async event => {
+  event.preventDefault(); $('renameSave').disabled = true; $('renameError').textContent = '';
+  try { await mutateLibrary(() => window.dance.rename($('renameDialog').dataset.assetId, $('renameValue').value)); $('renameDialog').close(); notice('Renamed.'); }
+  catch (error) { $('renameError').textContent = error.message; }
+  finally { $('renameSave').disabled = false; }
+};

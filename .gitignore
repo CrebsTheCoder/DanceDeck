@@ -1,0 +1,39 @@
+# Dependencies and generated application bundles
+node_modules/
+/build-webview2/
+/dist/
+/dist-release/
+/releases/
+**/bin/
+**/obj/
+**/publish/
+/native/sdl-download/
+/native/SDL3.zip
+
+# Local IDE settings
+.vs/
+*.user
+*.suo
+
+# Test sessions, media caches, screenshots, and diagnostic output
+/.desktop-test-*/
+/.electron-memory-*/
+/.native-app-test-*/
+/test-desktop-assets/
+/test-desktop-data/
+/button-preview.png
+*.log
+*.err
+*.tmp
+*.next
+
+# Downloaded by build-installer.ps1; keep source assets and SDL3.dll tracked
+/installer/MicrosoftEdgeWebview2Setup.exe
+
+# Local credentials and machine-specific configuration
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.key

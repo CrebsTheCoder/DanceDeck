@@ -1,0 +1,17 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const root = path.join(__dirname, '..'), build = path.join(root, 'build-webview2');
+const temporary = fs.mkdtempSync(path.join(root, '.desktop-test-'));
+const folder = path.join(temporary, 'assets'); fs.mkdirSync(folder);
+let result = spawnSync(require('ffmpeg-static'), ['-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=size=96x96:rate=12:duration=2','-plays','0',path.join(folder,'fixture.apng')], { windowsHide:true });
+assert.equal(result.status, 0, result.stderr?.toString());
+fs.writeFileSync(path.join(temporary, 'settings.json'), JSON.stringify({ folders:[folder] }));
+const report = path.join(build, 'self-test.json'); if (fs.existsSync(report)) fs.unlinkSync(report);
+result = spawnSync(path.join(build, 'Dance Deck.exe'), ['--self-test'], { windowsHide:true, timeout:110000, env:{...process.env,DANCEDECK_DATA:temporary,DANCEDECK_TEST_LIBRARY_ONLY:'1',DANCEDECK_NATIVE_TEST_HIDDEN:'1'} });
+assert.equal(result.status, 0, result.error?.message || result.stderr?.toString());
+const summary = JSON.parse(fs.readFileSync(report)); assert.equal(summary.ok,true,JSON.stringify(summary));
+const settings = JSON.parse(fs.readFileSync(path.join(temporary,'settings.json')));
+assert.equal(settings.stage.length,1); assert.equal(settings.stage[0].animationSync,true); assert.equal(settings.stage[0].opacity,.7);
+console.log(JSON.stringify({...summary,testData:temporary},null,2));

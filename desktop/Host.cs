@@ -1,0 +1,219 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+using Microsoft.VisualBasic.FileIO;
+using NAudio.Wave;
+namespace DanceDeck.Desktop;
+internal static class Program
+{
+    [STAThread] static void Main(string[] args)
+    {
+        if (args.Length == 3 && args[0] == "--memory") { File.WriteAllText(args[2], JsonSerializer.Serialize(Native.MemoryTree(int.Parse(args[1])))); return; }
+        Marshal.ThrowExceptionForHR(Native.SetCurrentProcessExplicitAppUserModelID("com.dancedeck.desktop"));
+        ApplicationConfiguration.Initialize(); string suffix = args.Contains("--self-test") ? ".Test" : "";
+        using var mutex = new Mutex(true, "Local\\DanceDeck.WebView2" + suffix, out bool first);
+        using var wake = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\DanceDeck.WebView2.Show" + suffix);
+        if (!first) { if (!args.Contains("--startup")) wake.Set(); return; }
+        try { _ = CoreWebView2Environment.GetAvailableBrowserVersionString(); }
+        catch { MessageBox.Show("Install Microsoft Edge WebView2 Runtime, then open Dance Deck again.\nhttps://go.microsoft.com/fwlink/p/?LinkId=2124703", "Dance Deck"); return; }
+        Application.Run(new DesktopApp(args, wake));
+    }
+}
+internal sealed class DesktopApp : ApplicationContext
+{
+    readonly Dictionary<int, AppWindow> windows = new();
+    readonly Process backend; readonly Control dispatcher = new(); readonly NotifyIcon tray;
+    readonly System.Windows.Forms.Timer desktopTimer = new() { Interval = 250 };
+    readonly string root = AppContext.BaseDirectory; readonly string[] args; readonly object writeLock = new();
+    readonly TaskCompletionSource backendExited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal readonly Task<CoreWebView2Environment> Environment;
+    readonly nint job; bool exiting, finished; WasapiLoopbackCapture? capture; int audioWindow;
+    internal bool BeatActive; internal bool Testing => args.Contains("--self-test");
+    public DesktopApp(string[] args, EventWaitHandle wake)
+    {
+        this.args = args; dispatcher.CreateControl(); job = Native.CreateKillJob();
+        var profile = Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "DanceDeck", Testing ? "WebView2-Test" : "WebView2");
+        Environment = CoreWebView2Environment.CreateAsync(null, profile, new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required"));
+        tray = new NotifyIcon { Icon = new Icon(Path.Combine(root, "app", "assets", "icon.ico")), Text = "Dance Deck", Visible = true };
+        tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowMain(); };
+        backend = new Process { StartInfo = new ProcessStartInfo(Path.Combine(root, "runtime", "node.exe")) { WorkingDirectory = Path.Combine(root, "app"), UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true }, EnableRaisingEvents = true };
+        backend.StartInfo.ArgumentList.Add(Path.Combine(root, "app", "desktop-entry.cjs")); foreach (var arg in args) backend.StartInfo.ArgumentList.Add(arg);
+        backend.StartInfo.Environment["DANCEDECK_DESKTOP"] = "1"; backend.StartInfo.Environment["DANCEDECK_DESKTOP_EXE"] = System.Environment.ProcessPath!;
+        backend.OutputDataReceived += (_, e) => { if (e.Data != null) Dispatch(() => _ = Handle(e.Data)); };
+        backend.ErrorDataReceived += (_, e) => { if (e.Data != null) Log(e.Data); };
+        backend.Exited += (_, _) => { backendExited.TrySetResult(); Dispatch(() => { if (!exiting) { Log("Backend exited: " + backend.ExitCode); Finish(); } }); };
+        backend.Start(); if (!Native.AssignProcessToJobObject(job, backend.Handle)) throw new InvalidOperationException("Could not supervise app processes.");
+        backend.BeginOutputReadLine(); backend.BeginErrorReadLine(); Send(new { type = "init", desktop = DesktopState() });
+        desktopTimer.Tick += (_, _) => { if (!exiting) Send(new { type = "desktop", value = DesktopState() }); }; desktopTimer.Start();
+        ThreadPool.RegisterWaitForSingleObject(wake, (_, _) => Dispatch(() => { ShowMain(); Send(new { type = "second-instance", args = Array.Empty<string>() }); }), null, -1, false);
+        if (Testing) _ = SelfTest();
+    }
+    void Dispatch(Action action) { if (!dispatcher.IsDisposed && dispatcher.IsHandleCreated) { try { dispatcher.BeginInvoke(action); } catch (InvalidOperationException) { } } }
+    internal void Send(object value) { lock (writeLock) { try { if (!backend.HasExited) { backend.StandardInput.WriteLine(JsonSerializer.Serialize(value)); backend.StandardInput.Flush(); } } catch (IOException) { } } }
+    object DesktopState() => new { cursor = new { x = Cursor.Position.X, y = Cursor.Position.Y }, displays = Screen.AllScreens.Select(s => new { bounds = Rect(s.Bounds), workArea = Rect(s.WorkingArea) }) };
+    internal static object Rect(Rectangle r) => new { x = r.X, y = r.Y, width = r.Width, height = r.Height };
+    internal void WindowEvent(AppWindow w, string ev) => Send(new { type = "window", window = w.Id, @event = ev, state = new { bounds = Rect(w.Bounds), visible = w.Visible, focused = w.ContainsFocus, minimized = w.WindowState == FormWindowState.Minimized, hwnd = w.Handle.ToInt64().ToString() } });
+    internal void WindowClosed(AppWindow w) { windows.Remove(w.Id); Send(new { type = "window", window = w.Id, @event = "closed" }); }
+    internal void Log(string text) { try { File.AppendAllText(Path.Combine(root, Testing ? "self-test.log" : "desktop.log"), DateTime.UtcNow.ToString("O") + " " + text + "\n"); } catch { } }
+    internal void ShowMain() { var w = windows.Values.FirstOrDefault(w => w.Main); if (w != null) { w.Show(); w.WindowState = FormWindowState.Normal; w.Activate(); _ = w.EnsureView(); } }
+    async Task Handle(string line)
+    {
+        int id = 0;
+        try
+        {
+            using var doc = JsonDocument.Parse(line); var m = doc.RootElement; var type = m.GetProperty("type").GetString();
+            if (type == "result") { if (windows.TryGetValue(m.GetProperty("window").GetInt32(), out var target)) target.Post(m); return; }
+            if (type != "host") return; if (m.TryGetProperty("id", out var rid)) id = rid.GetInt32();
+            int wid = m.TryGetProperty("window", out var wi) ? wi.GetInt32() : 0; windows.TryGetValue(wid, out var w); object? result = null;
+            switch (m.GetProperty("op").GetString())
+            {
+                case "create": var opts = m.GetProperty("options"); w = new AppWindow(this, wid, opts); windows.Add(wid, w); _ = w.Handle; if (opts.GetProperty("show").GetBoolean()) w.Show(); result = new { hwnd = w.Handle.ToInt64().ToString(), bounds = Rect(w.Bounds) }; break;
+                case "navigate": w!.Url = m.GetProperty("url").GetString()!; await w.EnsureView(); break;
+                case "event": w?.Post(new { type = "event", channel = m.GetProperty("channel").GetString(), value = m.GetProperty("value") }); break;
+                case "show": w?.Show(); if (w != null) await w.EnsureView(); break;
+                case "hide": w?.Hide(); break;
+                case "restore": if (w != null) w.WindowState = FormWindowState.Normal; break;
+                case "focus": w?.Activate(); break;
+                case "close": w?.Close(); break;
+                case "topmost": if (w != null) w.TopMost = m.GetProperty("value").GetBoolean(); break;
+                case "raise": if (w?.Visible == true) Native.SetWindowPos(w.Handle, w.TopMost ? new nint(-1) : nint.Zero, 0, 0, 0, 0, 0x0013); break;
+                case "beat-active": BeatActive = m.GetProperty("value").GetBoolean(); break;
+                case "folder": using (var picker = new FolderBrowserDialog { Description = "Add a character folder", UseDescriptionForTitle = true }) { bool ok = picker.ShowDialog(w) == DialogResult.OK; result = new { canceled = !ok, filePaths = ok ? new[] { picker.SelectedPath } : Array.Empty<string>() }; } break;
+                case "trash": FileSystem.DeleteFile(m.GetProperty("file").GetString()!, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin, UICancelOption.ThrowException); break;
+                case "tray": var menu = new ContextMenuStrip(); int index = 0; foreach (var item in m.GetProperty("items").EnumerateArray()) { int current = index++; if (item.TryGetProperty("type", out var it) && it.GetString() == "separator") menu.Items.Add(new ToolStripSeparator()); else menu.Items.Add(item.GetProperty("label").GetString(), null, (_, _) => Send(new { type = "tray", index = current })); } tray.ContextMenuStrip?.Dispose(); tray.ContextMenuStrip = menu; break;
+                case "exit": Finish(); break;
+            }
+            if (id != 0) Send(new { type = "reply", id, value = result });
+        }
+        catch (Exception ex) { Log(ex.ToString()); if (id != 0) Send(new { type = "reply", id, error = ex.Message }); }
+    }
+    internal void Message(AppWindow w, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        if (w.Url == null || e.Source != w.Url) return;
+        try
+        {
+            using var doc = JsonDocument.Parse(e.WebMessageAsJson); var m = doc.RootElement;
+            if (m.TryGetProperty("native", out var operation))
+            {
+                if (operation.GetString() == "diagnostic") { Log(m.GetProperty("text").GetString()!); return; }
+                if (!w.Main) return;
+                if (operation.GetString() == "audio-stop") StopAudio();
+                if (operation.GetString() == "audio-start") { try { StartAudio(w); w.Post(new { type = "result", id = m.GetProperty("id").GetInt32(), value = true }); } catch (Exception ex) { StopAudio(); w.Post(new { type = "result", id = m.GetProperty("id").GetInt32(), error = "System audio capture failed: " + ex.Message }); } }
+                return;
+            }
+            Send(new { type = "ipc", window = w.Id, id = m.TryGetProperty("id", out var id) ? id.GetInt32() : 0, invoke = m.TryGetProperty("invoke", out var inv) && inv.GetBoolean(), channel = m.GetProperty("channel").GetString(), args = m.GetProperty("args") });
+        }
+        catch (Exception ex) { Log(ex.Message); }
+    }
+    void StartAudio(AppWindow w)
+    {
+        StopAudio(); capture = new WasapiLoopbackCapture(); audioWindow = w.Id; var format = capture.WaveFormat;
+        var standard = format is WaveFormatExtensible extended ? extended.ToStandardWaveFormat() : format;
+        if (standard.BitsPerSample != 32 || standard.Encoding != WaveFormatEncoding.IeeeFloat) throw new NotSupportedException("The output device does not supply 32-bit float audio.");
+        capture.DataAvailable += (_, e) => { var packet = new { pcm = Convert.ToBase64String(e.Buffer, 0, e.BytesRecorded), rate = format.SampleRate, channels = format.Channels }; Dispatch(() => { if (capture != null && windows.TryGetValue(audioWindow, out var target)) target.Post(new { type = "event", channel = "audio-pcm", value = packet }); }); };
+        capture.RecordingStopped += (_, e) => { if (e.Exception != null) Dispatch(() => { Log(e.Exception.ToString()); StopAudio(); if (windows.TryGetValue(w.Id, out var target)) target.Post(new { type = "event", channel = "native-error", value = "Audio device disconnected. Toggle Beat Sync to reconnect." }); }); };
+        capture.StartRecording();
+    }
+    void StopAudio() { var old = capture; capture = null; old?.StopRecording(); old?.Dispose(); }
+    internal async void Quit() { if (exiting) return; exiting = true; StopAudio(); desktopTimer.Stop(); Send(new { type = "quit" }); await Task.WhenAny(backendExited.Task, Task.Delay(5000)); Finish(); }
+    void Finish() { if (finished) return; finished = true; exiting = true; StopAudio(); desktopTimer.Stop(); foreach (var w in windows.Values.ToArray()) { w.AllowClose = true; w.Close(); } tray.Visible = false; tray.Dispose(); if (!backend.HasExited) backend.Kill(true); Native.CloseHandle(job); ExitThread(); }
+    async Task<string> Poll(AppWindow w, string expression, DateTime deadline) { string value = "null"; while (value == "null") { if (DateTime.UtcNow > deadline) throw new Exception("Integration timed out: " + expression); await Task.Delay(100); value = await w.View!.CoreWebView2.ExecuteScriptAsync(expression); } return value; }
+    async Task SelfTest()
+    {
+        try
+        {
+            await Task.Delay(2000); var deadline = DateTime.UtcNow.AddSeconds(75); AppWindow? main;
+            while ((main = windows.Values.FirstOrDefault(w => w.Main && w.View?.CoreWebView2 != null)) == null) { if (DateTime.UtcNow > deadline) throw new Exception("Main window did not load."); await Task.Delay(100); }
+            ShowMain(); main.View!.Focus(); await Task.Delay(1500);
+            using (var image = File.Create(Path.Combine(root, "self-test.png"))) await main.View.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, image);
+            await main.View!.CoreWebView2.ExecuteScriptAsync("window.__test=null;(async()=>{try{const items=await dance.library();if(!items.length)throw Error('No test fixture');const a=items[0];await dance.spawn(a.id);window.__test={ok:true,item:a.id,count:items.length,bridge:!!chrome.webview};}catch(e){window.__test={error:e.stack};}})();void 0;");
+            string library = await Poll(main, "window.__test", deadline); if (!library.Contains("\"ok\":true")) throw new Exception(library);
+            await main.View.CoreWebView2.ExecuteScriptAsync("window.__cards=null;(async()=>{const end=Date.now()+15000;while(!document.querySelectorAll('.card').length){if(Date.now()>end){window.__cards={error:document.body.innerText};return;}await new Promise(r=>setTimeout(r,100));}window.__cards={ok:true,count:document.querySelectorAll('.card').length};})();void 0;");
+            string cards = await Poll(main, "window.__cards", deadline); if (!cards.Contains("\"ok\":true")) throw new Exception(cards);
+            await Task.Delay(2500);
+            using (var image = File.Create(Path.Combine(root, "self-test.png"))) await main.View.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, image);
+            var visibleMemory = Native.MemoryTree();
+            await main.View.CoreWebView2.ExecuteScriptAsync("window.__preview={ok:[...players.values()].some(r=>r.player?.video?.readyState>=2&&!r.player.video.paused)};void 0;");
+            string preview = await Poll(main, "window.__preview", deadline); if (!preview.Contains("\"ok\":true")) throw new Exception("No automatic video preview: " + preview);
+            await main.View.CoreWebView2.ExecuteScriptAsync("dance.library().then(items=>dance.configure(items[0].id));void 0;"); await Task.Delay(1000);
+            AppWindow? panel = null;
+            while ((panel = windows.Values.LastOrDefault(w => !w.Main && w.View?.CoreWebView2 != null)) == null) { if (DateTime.UtcNow > deadline) throw new Exception("Character controls did not become ready."); await Task.Delay(100); }
+            await Task.Delay(300);
+            await panel.View!.CoreWebView2.ExecuteScriptAsync("window.__test=null;(async()=>{try{for(const [k,v] of [['size',180],['fps',24],['opacity',.7],['flipX',true],['flipY',true],['sync',true],['restart',true],['lock',true],['lock',false]])await dance.controlsAction(k,v);const s=await dance.controlsGet();if(s.size!==180||s.fps!==24||s.opacity!==.7||!s.flipX||!s.flipY||!s.synced||s.locked)throw Error(JSON.stringify(s));window.__test={ok:true,controls:s};}catch(e){window.__test={error:e.stack};}})();void 0;");
+            string controls = await Poll(panel, "window.__test", deadline); if (!controls.Contains("\"ok\":true")) throw new Exception(controls);
+            await main.View.CoreWebView2.ExecuteScriptAsync("window.__audio=null;(async()=>{try{await smartAudio.start();await new Promise(r=>setTimeout(r,1500));const messages=smartAudio.messages;const engine=smartAudio.engine;await smartAudio.stop();window.__audio={ok:messages>0,messages,engine};}catch(e){window.__audio={error:e.message};}})();void 0;");
+            string audio = await Poll(main, "window.__audio", deadline);
+            panel.Close(); main.Hide(); await Task.Delay(15000); bool disposed = main.View == null; var hiddenMemory = Native.MemoryTree(); ShowMain(); await Task.Delay(2500); bool recreated = main.View?.CoreWebView2 != null;
+            File.WriteAllText(Path.Combine(root, "self-test.json"), JsonSerializer.Serialize(new { ok = disposed && recreated && audio.Contains("\"ok\":true"), library = JsonSerializer.Deserialize<object>(library), cards = JsonSerializer.Deserialize<object>(cards), preview = JsonSerializer.Deserialize<object>(preview), controls = JsonSerializer.Deserialize<object>(controls), audio = JsonSerializer.Deserialize<object>(audio), hiddenViewDisposed = disposed, reopened = recreated, visibleMemory, hiddenMemory }));
+        }
+        catch (Exception ex) { File.WriteAllText(Path.Combine(root, "self-test.json"), JsonSerializer.Serialize(new { ok = false, error = ex.ToString() })); }
+        Quit();
+    }
+}
+internal sealed class AppWindow : Form
+{
+    readonly DesktopApp app; readonly System.Windows.Forms.Timer idle = new() { Interval = 10000 }; readonly Queue<string> events = new(); Task? creating; bool domReady;
+    public readonly int Id; public readonly bool Main; public bool AllowClose; public string? Url; public WebView2? View;
+    public AppWindow(DesktopApp app, int id, JsonElement options)
+    {
+        this.app = app; Id = id; Main = !options.TryGetProperty("frame", out var frame) || frame.GetBoolean();
+        Text = Main ? "Dance Deck" : "Character controls"; Icon = new Icon(Path.Combine(AppContext.BaseDirectory, "app", "assets", "icon.ico"));
+        AutoScaleMode = AutoScaleMode.None; Size = new Size(options.GetProperty("width").GetInt32(), options.GetProperty("height").GetInt32());
+        BackColor = Color.FromArgb(245, 240, 230); StartPosition = Main ? FormStartPosition.CenterScreen : FormStartPosition.Manual;
+        if (options.TryGetProperty("x", out var x)) Location = new Point(x.GetInt32(), options.GetProperty("y").GetInt32());
+        if (!Main) { FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true; MaximizeBox = false; MinimizeBox = false; } else MinimumSize = new Size(820, 600);
+        FormClosing += (_, e) => { if (Main && !AllowClose) { e.Cancel = true; Hide(); foreach (var other in Application.OpenForms.Cast<Form>().Where(f => f != this).ToArray()) other.Close(); } };
+        FormClosed += (_, _) => { idle.Stop(); idle.Dispose(); View?.Dispose(); app.WindowClosed(this); };
+        VisibleChanged += (_, _) => { app.WindowEvent(this, Visible ? "show" : "hide"); if (Visible) { idle.Stop(); View?.CoreWebView2?.Resume(); } else if (Main) idle.Start(); };
+        Activated += (_, _) => { View?.Focus(); app.WindowEvent(this, "focus"); }; Deactivate += (_, _) => app.WindowEvent(this, "blur");
+        Move += (_, _) => { if (IsHandleCreated) app.WindowEvent(this, "move"); }; Resize += (_, _) => { if (IsHandleCreated) app.WindowEvent(this, WindowState == FormWindowState.Minimized ? "minimize" : "restore"); };
+        idle.Tick += (_, _) => { if (Visible || app.BeatActive) return; idle.Stop(); if (View != null) { Controls.Remove(View); View.Dispose(); View = null; } domReady = false; creating = null; events.Clear(); GC.Collect(1, GCCollectionMode.Optimized, false); };
+    }
+    public Task EnsureView() { if (Url == null) return Task.CompletedTask; return creating ??= CreateView(); }
+    async Task CreateView()
+    {
+        try
+        {
+            View = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = BackColor }; Controls.Add(View); await View.EnsureCoreWebView2Async(await app.Environment);
+            var core = View.CoreWebView2; core.Settings.AreDevToolsEnabled = app.Testing; core.Settings.AreDefaultContextMenusEnabled = false; core.Settings.IsStatusBarEnabled = false;
+            core.Settings.IsNonClientRegionSupportEnabled = !Main;
+            core.Settings.AreHostObjectsAllowed = false; core.Settings.IsGeneralAutofillEnabled = false; core.Settings.IsPasswordAutosaveEnabled = false;
+            core.NewWindowRequested += (_, e) => e.Handled = true; core.NavigationStarting += (_, e) => { if (e.Uri != Url) e.Cancel = true; };
+            core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny; core.DownloadStarting += (_, e) => e.Cancel = true;
+            core.WebMessageReceived += (_, e) => app.Message(this, e);
+            await core.AddScriptToExecuteOnDocumentCreatedAsync("window.__errors=[];window.addEventListener('error',e=>{window.__errors.push(e.message+' '+e.filename+':'+e.lineno);chrome.webview.postMessage({native:'diagnostic',text:e.message+' '+e.filename+':'+e.lineno})});window.addEventListener('unhandledrejection',e=>{window.__errors.push(String(e.reason?.stack||e.reason));chrome.webview.postMessage({native:'diagnostic',text:String(e.reason?.stack||e.reason)})});");
+            core.DOMContentLoaded += (_, _) => { domReady = true; while (events.TryDequeue(out var value)) core.PostWebMessageAsJson(value); if (Visible && ActiveForm == this) View?.Focus(); if (Main && !Visible) idle.Start(); app.WindowEvent(this, "dom-ready"); };
+            core.ProcessFailed += (_, e) => app.Log("WebView process failed: " + e.ProcessFailedKind); core.Navigate(Url);
+        }
+        catch (Exception ex) { app.Log(ex.ToString()); creating = null; throw; }
+    }
+    public void Post(object value) { string json = JsonSerializer.Serialize(value); if (!domReady || View?.CoreWebView2 == null) { if ((Visible || !Main) && events.Count < 100) events.Enqueue(json); return; } View.CoreWebView2.PostWebMessageAsJson(json); }
+}
+internal static class Native
+{
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] internal static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct ProcessEntry { public uint Size, Usage, Id; public nuint Heap; public uint Module, Threads, Parent; public int Priority; public uint Flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name; }
+    [DllImport("kernel32.dll")] static extern nint CreateToolhelp32Snapshot(uint flags, uint id);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(nint snap, ref ProcessEntry entry);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(nint snap, ref ProcessEntry entry);
+    internal static object MemoryTree(int rootId = 0)
+    {
+        var parents = new Dictionary<int, int>(); var snap = CreateToolhelp32Snapshot(2, 0); var entry = new ProcessEntry { Size = (uint)Marshal.SizeOf<ProcessEntry>(), Name = "" };
+        try { if (Process32FirstW(snap, ref entry)) do { parents[(int)entry.Id] = (int)entry.Parent; } while (Process32NextW(snap, ref entry)); } finally { CloseHandle(snap); }
+        var ids = new HashSet<int> { rootId == 0 ? System.Environment.ProcessId : rootId }; bool changed; do { changed = false; foreach (var p in parents) if (ids.Contains(p.Value)) changed |= ids.Add(p.Key); } while (changed);
+        var processes = new List<object>(); long total = 0;
+        foreach (int id in ids) try { if (rootId != 0 && id == System.Environment.ProcessId) continue; using var p = Process.GetProcessById(id); long bytes = p.PrivateMemorySize64; total += bytes; processes.Add(new { name = p.ProcessName, privateMB = Math.Round(bytes / 1048576d, 1) }); } catch (ArgumentException) { }
+        return new { privateMB = Math.Round(total / 1048576d, 1), processes };
+    }
+    [DllImport("user32.dll")] internal static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("kernel32.dll")] static extern nint CreateJobObject(nint attributes, string? name);
+    [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(nint job, int info, ref JobLimit value, uint length);
+    [DllImport("kernel32.dll")] internal static extern bool AssignProcessToJobObject(nint job, nint process);
+    [DllImport("kernel32.dll")] internal static extern bool CloseHandle(nint handle);
+    [StructLayout(LayoutKind.Sequential)] struct BasicLimit { public long PerProcess, PerJob; public uint Flags; public nuint Min, Max; public uint Active; public nuint Affinity; public uint Priority, Scheduling; }
+    [StructLayout(LayoutKind.Sequential)] struct Io { public ulong ReadOps, WriteOps, OtherOps, ReadBytes, WriteBytes, OtherBytes; }
+    [StructLayout(LayoutKind.Sequential)] struct JobLimit { public BasicLimit Basic; public Io Io; public nuint ProcessMemory, JobMemory, PeakProcess, PeakJob; }
+    internal static nint CreateKillJob() { var job = CreateJobObject(0, null); var limit = new JobLimit { Basic = new BasicLimit { Flags = 0x2000 } }; if (job == 0 || !SetInformationJobObject(job, 9, ref limit, (uint)Marshal.SizeOf<JobLimit>())) throw new InvalidOperationException("Cannot create app process supervisor."); return job; }
+}
