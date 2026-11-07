@@ -37,6 +37,10 @@ Bring GIFs, animated images, and videos onto your Windows desktop. Build a chara
 
 ## Requirements
 
+Characters can appear over games whose fullscreen mode supports Windows desktop overlays, including borderless fullscreen and compatible Windows fullscreen optimizations. Dance Deck restores their stacking order when a game gains focus, changes its window bounds, or promotes itself above the characters, without taking keyboard focus. Lock characters to pass mouse input through to the game.
+
+True exclusive fullscreen can bypass desktop overlays. Compatibility depends on the game's presentation mode and overlay restrictions; support for every game (including Valorant) is not guaranteed. Dance Deck does not inject code into games or bypass anti-cheat protections.
+
 | Requirement | Details |
 | :--- | :--- |
 | **Windows x64** | The current desktop build uses Windows Forms, WebView2, and a native SDL renderer. |

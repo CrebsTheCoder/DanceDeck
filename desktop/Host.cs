@@ -147,9 +147,13 @@ internal sealed class DesktopApp : ApplicationContext
             await Task.Delay(300);
             await panel.View!.CoreWebView2.ExecuteScriptAsync("window.__test=null;(async()=>{try{for(const [k,v] of [['size',180],['fps',24],['opacity',.7],['flipX',true],['flipY',true],['sync',true],['restart',true],['lock',true],['lock',false]])await dance.controlsAction(k,k==='size'?v/(await dance.controlsGet()).originalSize*100:v);const s=await dance.controlsGet();if(s.size!==180||s.fps!==24||s.opacity!==.7||!s.flipX||!s.flipY||!s.synced||s.locked)throw Error(JSON.stringify(s));window.__test={ok:true,controls:s};}catch(e){window.__test={error:e.stack};}})();void 0;");
             string controls = await Poll(panel, "window.__test", deadline); if (!controls.Contains("\"ok\":true")) throw new Exception(controls);
+            panel.OutsideClick!.Check(new Point(panel.Left + panel.Width / 2, panel.Top + panel.Height / 2));
+            await Task.Delay(50); if (panel.IsDisposed) throw new Exception("Clicking inside the controls dismissed them.");
+            panel.OutsideClick.Check(new Point(panel.Left - 1, panel.Top));
+            await Task.Delay(100); if (!panel.IsDisposed) throw new Exception("Clicking outside the controls did not dismiss them.");
             await main.View.CoreWebView2.ExecuteScriptAsync("window.__audio=null;(async()=>{try{await smartAudio.start();await new Promise(r=>setTimeout(r,1500));const messages=smartAudio.messages;const engine=smartAudio.engine;await smartAudio.stop();window.__audio={ok:messages>0,messages,engine};}catch(e){window.__audio={error:e.message};}})();void 0;");
             string audio = await Poll(main, "window.__audio", deadline);
-            panel.Close(); main.WindowState = FormWindowState.Minimized; await Task.Delay(12000);
+            main.WindowState = FormWindowState.Minimized; await Task.Delay(12000);
             bool minimizedDisposed = main.View == null; main.WindowState = FormWindowState.Normal; await Task.Delay(2500);
             bool minimizedRecreated = main.View?.CoreWebView2 != null; main.Hide(); await Task.Delay(15000); bool disposed = main.View == null; var hiddenMemory = Native.MemoryTree(); ShowMain(); await Task.Delay(2500); bool recreated = main.View?.CoreWebView2 != null;
             File.WriteAllText(Path.Combine(root, "self-test.json"), JsonSerializer.Serialize(new { ok = minimizedDisposed && minimizedRecreated && disposed && recreated && audio.Contains("\"ok\":true"), library = JsonSerializer.Deserialize<object>(library), cards = JsonSerializer.Deserialize<object>(cards), preview = JsonSerializer.Deserialize<object>(preview), controls = JsonSerializer.Deserialize<object>(controls), audio = JsonSerializer.Deserialize<object>(audio), minimizedViewDisposed = minimizedDisposed, minimizedViewRecreated = minimizedRecreated, hiddenViewDisposed = disposed, reopened = recreated, visibleMemory, hiddenMemory }));
@@ -160,6 +164,7 @@ internal sealed class DesktopApp : ApplicationContext
 }
 internal sealed class AppWindow : Form
 {
+    internal OutsideClickDismissal? OutsideClick;
     readonly DesktopApp app; readonly System.Windows.Forms.Timer idle = new() { Interval = 10000 }; readonly Queue<string> events = new(); Task? creating; bool domReady;
     public readonly int Id; public readonly bool Main; public bool AllowClose; public string? Url; public WebView2? View;
     public AppWindow(DesktopApp app, int id, JsonElement options)
@@ -171,9 +176,10 @@ internal sealed class AppWindow : Form
         if (options.TryGetProperty("x", out var x)) Location = new Point(x.GetInt32(), options.GetProperty("y").GetInt32());
         if (!Main) { FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true; MaximizeBox = false; MinimizeBox = false; } else MinimumSize = new Size(820, 600);
         FormClosing += (_, e) => { if (Main && !AllowClose) { e.Cancel = true; Hide(); foreach (var other in Application.OpenForms.Cast<Form>().Where(f => f != this).ToArray()) other.Close(); } };
-        FormClosed += (_, _) => { idle.Stop(); idle.Dispose(); View?.Dispose(); app.WindowClosed(this); };
+        FormClosed += (_, _) => { OutsideClick?.Dispose(); OutsideClick = null; idle.Stop(); idle.Dispose(); View?.Dispose(); app.WindowClosed(this); };
+        Shown += (_, _) => { if (!Main) OutsideClick = new OutsideClickDismissal(this); };
         VisibleChanged += (_, _) => { app.WindowEvent(this, Visible ? "show" : "hide"); UpdateViewState(); };
-        Activated += (_, _) => { View?.Focus(); app.WindowEvent(this, "focus"); }; Deactivate += (_, _) => app.WindowEvent(this, "blur");
+        Activated += (_, _) => { View?.Focus(); app.WindowEvent(this, "focus"); }; Deactivate += (_, _) => { app.WindowEvent(this, "blur"); if (!Main && !IsDisposed && !Disposing) Close(); };
         Move += (_, _) => { if (IsHandleCreated) app.WindowEvent(this, "move"); }; Resize += (_, _) => { if (IsHandleCreated) app.WindowEvent(this, WindowState == FormWindowState.Minimized ? "minimize" : "restore"); UpdateViewState(); };
         idle.Tick += (_, _) => { if (!Background || app.BeatActive) return; idle.Stop(); if (View != null) { Controls.Remove(View); View.Dispose(); View = null; } domReady = false; creating = null; events.Clear(); GC.Collect(1, GCCollectionMode.Optimized, false); };
     }

@@ -90,7 +90,7 @@ Object.assign(app, {
 });
 function nearest(rect) { return desktop.displays.reduce((best, d) => { const cx = rect.x + (rect.width || 0) / 2, cy = rect.y + (rect.height || 0) / 2; const distance = r => Math.max(r.x - cx, 0, cx - r.x - r.width) ** 2 + Math.max(r.y - cy, 0, cy - r.y - r.height) ** 2; return distance(d.bounds) < distance(best.bounds) ? d : best; }); }
 // Host and native overlays both use physical screen coordinates (PerMonitorV2).
-const screen = { getCursorScreenPoint: () => desktop.cursor, getDisplayNearestPoint: nearest, getDisplayMatching: nearest, dipToScreenRect: (_, b) => b, screenToDipRect: (_, b) => b };
+const screen = { getCursorScreenPoint: () => desktop.cursor, getAllDisplays: () => desktop.displays, getDisplayNearestPoint: nearest, getDisplayMatching: nearest, dipToScreenRect: (_, b) => b, screenToDipRect: (_, b) => b };
 let trayInstance;
 class Tray { constructor() { trayInstance = this; } setToolTip() {} on(event, fn) { if (event === 'click') this.open = fn; } setContextMenu(menu) { this.menu = menu; command('tray', { items: menu.map(({ label, type }) => ({ label, type })) }); } destroy() {} }
 async function localFetch(url, options = {}) {

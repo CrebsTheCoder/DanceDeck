@@ -41,6 +41,7 @@ static class InputRoutingTest
             }
             if (dancer.Current == null) throw new Exception("Test frame did not load.");
             dancer.Show(); while (Sdl.SDL_PollEvent(out _)) { }
+            Host.Dancers.Add(dancer.Id, dancer);
             void Check(bool locked, nint expected, string label, uint expectedPixel) {
                 dancer.SetLocked(locked); dancer.UpdateInterest(point.x, point.y);
                 dancer.Tick(Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
@@ -52,6 +53,52 @@ static class InputRoutingTest
             }
             Check(false, dancer.Hwnd, "Unlocked opaque pixel captures input", 0xff);
             Check(true, target, "Locked overlay passes input to another process without changing its image", 0xff);
+            void Paint(bool blue) {
+                var current = dancer.Current!;
+                var data = new FrameBuffer(current.Data.Length);
+                current.Data.GetSpan().CopyTo(data.GetSpan());
+                for (int y = 0; y < current.Height; y++) for (int x = 0; x < current.Width; x++) {
+                    int pixel = current.Offset + y * current.Stride + x * 4;
+                    data[pixel] = (byte)(blue ? 255 : 0); data[pixel + 2] = (byte)(blue ? 0 : 255);
+                }
+                dancer.Upload(new Frame { Data = data, Return = buffer => buffer.Release(), Width = current.Width, Height = current.Height, Offset = current.Offset, Stride = current.Stride, BottomUp = current.BottomUp, Duration = current.Duration });
+            }
+            Paint(true);
+            Check(true, target, "Locked animation presents its next frame on the actual desktop", 0xff0000);
+            dancer.RestoreTexture(true);
+            Check(true, target, "Graphics reset retains the visible locked frame", 0xff0000);
+            Paint(false);
+            Check(true, target, "Locked animation continues after graphics reset", 0xff);
+            nint foreground = Win.GetForegroundWindow();
+            Win.SetWindowPos(target, Win.Topmost, 0, 0, Win.GetSystemMetrics(0), Win.GetSystemMetrics(1), 0x10);
+            if (Pixel() == 0xff) throw new Exception("Test receiver did not cover the character.");
+            OverlayLayer.Repair(target);
+            Check(true, target, "Fullscreen topmost promotion repairs visuals while keeping game input", 0xff);
+            nint afterRepair = Win.GetForegroundWindow();
+            if (afterRepair != foreground && (afterRepair == dancer.Hwnd || afterRepair == target)) throw new Exception("Overlay repair stole foreground focus.");
+            // Repeated checks must leave the controls above the characters.
+            Host.Protected.Add(target);
+            OverlayLayer.Repair(target, true);
+            if (Pixel() == 0xff) throw new Exception("Overlay repair covered protected controls.");
+            // Simulate a character being promoted while the foreground stays
+            // unchanged; the periodic check must still restore the controls.
+            for (int attempt = 0; attempt < 60; attempt++) {
+                Win.SetWindowPos(dancer.Hwnd, Win.Topmost, 0, 0, 0, 0, 0x13);
+                if (Pixel() == 0xff) throw new Exception("Character promotion flashed above protected controls before repair.");
+                dancer.SetLocked(attempt % 2 == 0);
+                dancer.Dirty = true; dancer.Tick(Host.Now);
+                if (Pixel() == 0xff) throw new Exception("Character presentation flashed above protected controls.");
+            }
+            OverlayLayer.Repair(dancer.Hwnd);
+            if (Pixel() == 0xff) throw new Exception("Idle overlay repair left a character above protected controls.");
+            OverlayLayer.Repair(target, true);
+            if (Pixel() == 0xff) throw new Exception("Focusing protected controls promoted a character.");
+            Console.WriteLine("Protected controls stay above 60 character promotions and presentations without delayed repair.");
+            Host.Protected.Clear();
+            Win.SetWindowPos(target, Win.Topmost, 0, 0, 2, 2, 0x10);
+            Thread.Sleep(50);
+            background = Pixel();
+            OverlayLayer.Repair(target);
             Check(false, dancer.Hwnd, "Unlock restores character input", 0xff);
             dancer.Opacity = 0;
             Check(false, target, "Invisible character passes input through", background);

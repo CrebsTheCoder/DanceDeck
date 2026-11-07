@@ -26,6 +26,18 @@ static class Host
     public static void Emit(object value) { lock (output) Console.WriteLine(JsonSerializer.Serialize(value)); }
     public static bool OverProtected(int x, int y) => Protected.Any(hwnd => Win.IsWindow(hwnd) && Win.IsWindowVisible(hwnd) && Win.GetWindowRect(hwnd, out var rect) && x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom);
     public static void RaiseProtected() { foreach (var hwnd in Protected) if (Win.IsWindow(hwnd) && Win.IsWindowVisible(hwnd)) Win.SetWindowPos(hwnd, Win.Topmost, 0, 0, 0, 0, 0x13); }
+    public static nint LowestProtected() {
+        nint lowest = 0;
+        foreach (var control in Protected) {
+            if (!Win.IsWindow(control) || !Win.IsWindowVisible(control)) continue;
+            if (lowest == 0) { lowest = control; continue; }
+            // If the current anchor precedes this control, this control is lower.
+            int count = 0;
+            for (nint hwnd = Win.GetWindow(control, 3); hwnd != 0 && count++ < 4096; hwnd = Win.GetWindow(hwnd, 3))
+                if (hwnd == lowest) { lowest = control; break; }
+        }
+        return lowest;
+    }
     static string Str(JsonElement j, string name, string fallback = "") => j.TryGetProperty(name, out var v) ? v.GetString() ?? fallback : fallback;
     public static double Num(JsonElement j, string name, double fallback = 0) => j.TryGetProperty(name, out var v) && v.TryGetDouble(out var n) ? n : fallback;
     public static bool Bool(JsonElement j, string name) => j.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
@@ -48,16 +60,19 @@ static class Host
             });
             Emit(new { type = "host-ready", backend = "SDL3", pid = Environment.ProcessId });
             double lastPointerCheck = 0;
+            var layer = new OverlayLayer();
             while (!stopping) {
                 while (Commands.TryDequeue(out var command)) {
                     try { Handle(command); } catch (Exception e) { Emit(new { type = "error", id = Str(command, "id"), message = e.Message }); }
                 }
                 while (Sdl.SDL_PollEvent(out var ev)) {
                     if (ev.type == 0x100) stopping = true;
+                    if (ev.type == 0x2000 || ev.type == 0x2001) foreach (var dancer in Dancers.Values) if (ev.windowId == 0 || dancer.WindowId == ev.windowId) dancer.RestoreTexture(ev.type == 0x2001);
                     if (ev.type == 0x202 || ev.type == 0x204 || ev.type == 0x206 || ev.type == 0x207) foreach (var dancer in Dancers.Values) if (dancer.WindowId == ev.windowId) dancer.Dirty = true;
                 }
                 double now = Now; GroupClock.Advance(now);
                 foreach (var dancer in Dancers.Values.ToArray()) dancer.Tick(now);
+                if (Dancers.Count != 0) layer.Tick(now);
                 if (now - lastPointerCheck >= .033) {
                     lastPointerCheck = now; Win.GetCursorPos(out var pointer);
                     foreach (var dancer in Dancers.Values) dancer.UpdateInterest(pointer.x, pointer.y);
@@ -110,7 +125,8 @@ sealed class Dancer : IDisposable
     readonly AnimationClock ownClock = new();
     double sourceEnd, sharedNext, sharedOffset;
     bool firstDecoded = true;
-    public readonly string Backend;
+    string gpuBackend = "unknown";
+    public string Backend => forceLayered || clickThrough == true ? "win32-layered" : gpuBackend;
     public Frame? Current;
     public bool Dirty = true, Visible, Locked, FlipX, FlipY, Shared, BeatEnabled;
     public double TargetFPS, BeatRate = .8, SharedFPS = 30, Epoch;
@@ -122,12 +138,15 @@ sealed class Dancer : IDisposable
     readonly Win.WndProc callback;
     readonly nint previous;
     nint texture;
+    int textureWidth, textureHeight;
+    bool gpuDirty = true, forceLayered;
     bool ready, destroyed, hidden, dragging, rightHeld;
     int width, height, dragX, dragY, dragCursorX, dragCursorY;
     double lastState, lastOutline = double.NegativeInfinity;
     PixelBounds visiblePixels;
     bool? clickThrough;
     readonly bool originallyLayered;
+    LayeredPresenter? layered;
     Sdl.Rect destination;
     public Dancer(string id, string file, int x, int y, int w, int h, bool testHidden, string timings = "")
     {
@@ -143,9 +162,11 @@ sealed class Dancer : IDisposable
         } finally { Sdl.SDL_DestroyProperties(props); }
         try {
             Renderer = Sdl.SDL_CreateRenderer(Window, Environment.GetEnvironmentVariable("DANCEDECK_SDL_DRIVER"));
-            if (Renderer == 0) throw new InvalidOperationException(Sdl.Error);
-            Backend = Marshal.PtrToStringUTF8(Sdl.SDL_GetRendererName(Renderer)) ?? "unknown";
-            Sdl.SDL_SetRenderVSync(Renderer, 0);
+            if (Renderer == 0) forceLayered = true;
+            else {
+                gpuBackend = Marshal.PtrToStringUTF8(Sdl.SDL_GetRendererName(Renderer)) ?? "unknown";
+                Sdl.SDL_SetRenderVSync(Renderer, 0);
+            }
             Hwnd = Sdl.SDL_GetPointerProperty(Sdl.SDL_GetWindowProperties(Window), "SDL.window.win32.hwnd", 0);
             if (Hwnd == 0) throw new InvalidOperationException("SDL did not expose its native window handle.");
             var style = Win.GetWindowLongPtrW(Hwnd, -20).ToInt64();
@@ -234,38 +255,70 @@ sealed class Dancer : IDisposable
                 Host.Emit(new { type = "ready", originalWidth = original.Width, originalHeight = original.Height, id = Id, hwnd = Hwnd.ToInt64().ToString(), backend = Backend, width = latest.Width, height = latest.Height, frameCount = Decode.FrameCount, fps = Decode.FPS });
             }
         }
-        if (Dirty && texture != 0) { Draw(); Dirty = false; }
+        if (Dirty && Current != null) { Draw(); Dirty = false; }
         if (firstDecoded && Decode.Error != null) { Host.Emit(new { type = "error", id = Id, message = Decode.Error }); Dispose(); }
     }
-    unsafe void Upload(Frame frame)
+    internal void Upload(Frame frame)
     {
+        if (!ReferenceEquals(Current, frame)) Current?.Dispose();
+        Current = frame; gpuDirty = true; Dirty = true;
+    }
+    unsafe void UploadGpu()
+    {
+        var frame = Current!;
         nint nextTexture = texture;
-        bool changed = Current == null || Current.Width != frame.Width || Current.Height != frame.Height;
+        bool changed = texture == 0 || textureWidth != frame.Width || textureHeight != frame.Height;
         if (changed) {
             lastOutline = double.NegativeInfinity;
             nextTexture = Sdl.SDL_CreateTexture(Renderer, 0x16362004, 1, frame.Width, frame.Height);
-            if (nextTexture == 0) { frame.Dispose(); throw new InvalidOperationException(Sdl.Error); }
+            if (nextTexture == 0) throw new InvalidOperationException(Sdl.Error);
             Sdl.SDL_SetTextureBlendMode(nextTexture, 1); Sdl.SDL_SetTextureScaleMode(nextTexture, 1);
         }
-        fixed (byte* pixels = frame.Data.GetSpan()) Sdl.Require(Sdl.SDL_UpdateTexture(nextTexture, 0, (nint)(pixels + frame.Offset), frame.Stride));
+        try { fixed (byte* pixels = frame.Data.GetSpan()) Sdl.Require(Sdl.SDL_UpdateTexture(nextTexture, 0, (nint)(pixels + frame.Offset), frame.Stride)); }
+        catch { if (changed) Sdl.SDL_DestroyTexture(nextTexture); throw; }
         if (changed && texture != 0) Sdl.SDL_DestroyTexture(texture);
-        texture = nextTexture; Current?.Dispose(); Current = frame; Dirty = true;
+        texture = nextTexture; textureWidth = frame.Width; textureHeight = frame.Height; gpuDirty = false;
+    }
+    public void RestoreTexture(bool reset) {
+        if (reset && texture != 0) { Sdl.SDL_DestroyTexture(texture); texture = 0; }
+        gpuDirty = true; Dirty = true;
     }
     void Draw()
     {
         if (Current == null) return;
         if (Win.GetWindowRect(Hwnd, out var bounds)) { width = bounds.right - bounds.left; height = bounds.bottom - bounds.top; }
+        if (width <= 0 || height <= 0) return;
         double scale = Math.Min((double)width / Current.Width, (double)height / Current.Height);
         destination = new Sdl.Rect { x = (float)((width - Current.Width * scale) / 2), y = (float)((height - Current.Height * scale) / 2), w = (float)(Current.Width * scale), h = (float)(Current.Height * scale) };
+        int flip = (FlipX ? 1 : 0) | ((Current.BottomUp != FlipY) ? 2 : 0);
+        if (!forceLayered && clickThrough != true) {
+            try {
+                if (gpuDirty || texture == 0) UploadGpu();
+                DrawGpu(flip, bounds); return;
+            } catch (InvalidOperationException error) {
+                forceLayered = true;
+                Host.Emit(new { type = "renderer-recovery", id = Id, message = error.Message, backend = "win32-layered" });
+            }
+        }
+        long style = Win.GetWindowLongPtrW(Hwnd, -20).ToInt64();
+        if ((style & 0x80000L) == 0) Win.SetWindowLongPtrW(Hwnd, -20, new nint(style | 0x80000L));
+        (layered ??= new LayeredPresenter()).Present(Hwnd, Current, width, height, destination, flip, Opacity);
+        if (CapturePath != null) {
+            layered.Capture(CapturePath); Host.Emit(new { type = "capture", id = Id, file = CapturePath }); CapturePath = null;
+        }
+        Rendered++;
+    }
+    void DrawGpu(int flip, Win.Rect bounds)
+    {
+        var frame = Current!;
         Sdl.SDL_SetRenderDrawColor(Renderer, 0, 0, 0, 0); Sdl.Require(Sdl.SDL_RenderClear(Renderer));
         Sdl.SDL_SetTextureAlphaModFloat(texture, Opacity);
-        int flip = (FlipX ? 1 : 0) | ((Current.BottomUp != FlipY) ? 2 : 0);
         Sdl.Require(Sdl.SDL_RenderTextureRotated(Renderer, texture, 0, ref destination, 0, 0, flip));
         if (dragging) {
             double now = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
             // Only scan while held, at most about eight times a second.
-            if (now - lastOutline >= .12) { visiblePixels = FrameGeometry.Measure(Current); lastOutline = now; }
-            var outline = FrameGeometry.Project(visiblePixels, destination, Current.Width, Current.Height, FlipX, FlipY);
+            if (now - lastOutline >= .12) { visiblePixels = FrameGeometry.Measure(frame); lastOutline = now; }
+            var outline = FrameGeometry.Project(visiblePixels, destination, frame.Width, frame.Height, FlipX, FlipY);
             if (outline.w > 0 && outline.h > 0) {
                 Sdl.SDL_SetRenderDrawColor(Renderer, 199, 251, 101, 255); Sdl.SDL_RenderRect(Renderer, ref outline);
                 Sdl.SDL_RenderDebugText(Renderer, outline.x + 4, outline.y + 4, $"X {bounds.left} Y {bounds.top}");
@@ -286,10 +339,10 @@ sealed class Dancer : IDisposable
         // WS_EX_TRANSPARENT alone only affects paint ordering for a normal
         // window. Layered + transparent is required for cross-process input.
         long next = pass ? style | 0x80020L : style & ~0x20L;
-        if (!pass && !originallyLayered) next &= ~0x80000L;
+        if (!pass && !originallyLayered && !forceLayered) next &= ~0x80000L;
         if (clickThrough == pass && style == next) return;
         if (style != next) Win.SetWindowLongPtrW(Hwnd, -20, new nint(next));
-        if (pass && !Win.SetLayeredWindowAttributes(Hwnd, 0, 255, 2)) throw new InvalidOperationException("Windows could not enable click-through.");
+        if (!pass && !forceLayered) { layered?.Dispose(); layered = null; }
         clickThrough = pass; Dirty = true;
     }
     public void SetLocked(bool value)
@@ -312,6 +365,16 @@ sealed class Dancer : IDisposable
     nint Procedure(nint hwnd, uint msg, nint w, nint l)
     {
         try {
+            if (msg == 0x46 && l != 0) { // WM_WINDOWPOSCHANGING: constrain before Windows composites the change.
+                nint result = Win.CallWindowProcW(previous, hwnd, msg, w, l);
+                var position = Marshal.PtrToStructure<Win.WindowPos>(l);
+                if ((position.flags & 0x4) == 0 && Host.LowestProtected() is var control && control != 0) {
+                    position.after = control;
+                    position.flags |= 0x10; // SWP_NOACTIVATE.
+                    Marshal.StructureToPtr(position, l, false);
+                }
+                return result;
+            }
             if (msg == 0x84) { int x = (short)((long)l & 0xffff), y = (short)(((long)l >> 16) & 0xffff); if (!Hit(x, y)) return new nint(-1); }
             if (msg == 0x21) return new nint(3); // MA_NOACTIVATE.
             if (msg == 0x201 && !Locked) {
@@ -338,6 +401,7 @@ sealed class Dancer : IDisposable
         if (destroyed) return; destroyed = true; EndDrag();
         Decode.Dispose(); Current?.Dispose(); Current = null;
         if (Hwnd != 0 && previous != 0) Win.SetWindowLongPtrW(Hwnd, -4, previous);
+        layered?.Dispose();
         if (texture != 0) Sdl.SDL_DestroyTexture(texture); Sdl.SDL_DestroyRenderer(Renderer); Sdl.SDL_DestroyWindow(Window);
         Host.Dancers.Remove(Id); Host.Emit(new { type = "closed", id = Id });
     }

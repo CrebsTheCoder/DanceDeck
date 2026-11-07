@@ -3,6 +3,7 @@ const { parseWorkshopPage } = require('./workshop');
 const { downloadWithSteam } = require('./steam-client');
 const { MediaCache } = require('./media-cache');
 const { NativeRenderer } = require('./native-renderer');
+const { restoreBounds } = require('./stage-bounds');
 const { AnimationSync } = require('./animation-sync');
 const { readStartup } = require('./startup-registry');
 const fs = require('node:fs/promises');
@@ -20,9 +21,9 @@ function protectNativeUI() { nativeRenderer?.protect([libraryModal ? main : null
 let controlWindow, controlTarget, controlAssetId, tray, quitting = false;
 let saveQueue = Promise.resolve();
 let restoringStage = false;
-function saveStage() {
+function saveStage(failedRecords = []) {
   if (quitting || restoringStage || !settings) return Promise.resolve();
-  settings.stage = [...dancers.values()].filter(w => !w.isDestroyed()).map(w => ({ id: w.assetId, bounds: w.getBounds(), size: w.targetSize, fps: w.fps, opacity: w.characterOpacity, flipX: !!w.flipX, flipY: !!w.flipY, locked: !!w.locked, animationSync: animationSync.has(w) }));
+  settings.stage = [...dancers.values()].filter(w => !w.isDestroyed()).map(w => ({ id: w.assetId, bounds: w.getBounds(), size: w.targetSize, fps: w.fps, opacity: w.characterOpacity, flipX: !!w.flipX, flipY: !!w.flipY, locked: !!w.locked, animationSync: animationSync.has(w) })).concat(failedRecords);
   settings.animationClock = { fps: animationSync.fps };
   return save();
 }
@@ -164,7 +165,7 @@ app.whenReady().then(async () => {
     toPixels: bounds => screen.dipToScreenRect(null, bounds),
     toDips: bounds => screen.screenToDipRect(null, { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height })
   });
-  nativeRenderer.on('failure', message => { if (main && !main.isDestroyed()) main.webContents.send('native-error', message); });
+  nativeRenderer.on('failure', message => { console.error('Character renderer failed:', message); if (main && !main.isDestroyed()) main.webContents.send('native-error', message); });
   mediaCache.onProgress = (file, progress) => { if (main && !main.isDestroyed()) main.webContents.send('prepare-progress', { id: digest(file.toLowerCase()), progress }); };
   settings = JSON.parse(await fs.readFile(settingsPath, 'utf8').catch(() => fs.readFile(path.join(app.getPath('appData'), 'dance-deck', 'settings.json'), 'utf8').catch(() => '{"folders":[]}')));
   if (!Array.isArray(settings.folders)) settings.folders = [];
@@ -216,11 +217,11 @@ app.whenReady().then(async () => {
   main.webContents.on('will-navigate', event => event.preventDefault());
   await main.loadFile(path.join(__dirname, 'index.html'));
   if (process.argv.includes('--startup')) {
-    const saved = (settings.stage || []).slice(0, 16), available = new Set((await library()).map(item => item.id));
+    const saved = (settings.stage || []).slice(0, 16), failed = [], available = new Set((await library()).map(item => item.id));
     restoringStage = true;
-    try { for (const record of saved) if (available.has(record.id)) { try { await spawnDancer(record.id, record); } catch {} } }
+    try { for (const record of saved) if (available.has(record.id)) { try { await spawnDancer(record.id, record); } catch (error) { failed.push(record); console.error('Character restore failed:', error.message); } } }
     finally { restoringStage = false; }
-    await saveStage();
+    await saveStage(failed);
   }
 });
 function mediaURL(file) { const id = digest(file.toLowerCase()); assets.set(id, file); return `dance-asset://media/${id}`; }
@@ -247,17 +248,15 @@ async function spawnDancer(id, restored) {
   const pref = { ...preferences(id), ...restored }, size = Math.max(80, Math.min(5000, pref.size));
   const bounds = { x: area.x + Math.max(12, area.width - size - 24 - dancers.size % 4 * 40), y: area.y + Math.max(12, area.height - size - 24), width: size, height: size };
   if (restored?.bounds) {
-    const display = screen.getDisplayMatching(restored.bounds).bounds;
-    bounds.x = Math.max(display.x, Math.min(display.x + display.width - size, restored.bounds.x));
-    bounds.y = Math.max(display.y, Math.min(display.y + display.height - size, restored.bounds.y));
+    Object.assign(bounds, restoreBounds(restored.bounds, size, screen.getAllDisplays()));
   }
   const token = crypto.randomUUID(), w = nativeRenderer.create(token, assets.get(id), bounds);
   Object.assign(w, { assetId: id, fps: pref.fps, targetSize: size, flipX: pref.flipX, flipY: pref.flipY, characterOpacity: pref.opacity });
   dancers.set(token, w);
   w.on('menu', () => { openControls(id, w).catch(error => main?.webContents.send('native-error', error.message)); });
   w.on('moved', final => { if (final) saveStage().catch(() => {}); });
-  w.on('render-error', error => { if (main && !main.isDestroyed()) main.webContents.send('native-error', error.message); });
-  w.on('closed', () => { animationSync.remove(w); if (controlTarget === w && controlWindow && !controlWindow.isDestroyed()) controlWindow.close(); dancers.delete(token); changed(); saveStage().catch(() => {}); });
+  w.on('render-error', error => { w.playbackFailed = true; console.error('Character playback failed:', error.message); if (main && !main.isDestroyed()) main.webContents.send('native-error', error.message); });
+  w.on('closed', () => { animationSync.remove(w); if (controlTarget === w && controlWindow && !controlWindow.isDestroyed()) controlWindow.close(); dancers.delete(token); changed(); if (!w.playbackFailed) saveStage().catch(() => {}); });
   try {
     if (main && !main.isDestroyed()) main.webContents.send('prepare-progress', { id, progress: .1 });
     await w.open();
