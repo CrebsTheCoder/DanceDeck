@@ -50,6 +50,10 @@ static class Sdl
 
 static class Win
 {
+    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(nint hwnd);
+    [DllImport("user32.dll")] public static extern nint MonitorFromPoint(Point point, uint flags);
+    [DllImport("user32.dll")] public static extern nint MonitorFromWindow(nint hwnd, uint flags);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
     public delegate nint WndProc(nint hwnd, uint msg, nint w, nint l);
     [StructLayout(LayoutKind.Sequential)] public struct Point { public int x, y; }

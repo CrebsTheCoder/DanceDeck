@@ -2,7 +2,7 @@
 // Normalising spectral changes against recent signal energy avoids a volume knob
 // simply becoming a playback-speed knob.
 class RhythmDrive {
-  constructor() { this.fluxes = []; this.hits = []; this.previousBands = [0, 0, 0]; this.drive = .8; this.previousFlux = 0; this.beforeFlux = 0; this.lastHit = -Infinity; this.lastSignal = -Infinity; this.referenceSamples = []; this.baseline = null; this.densityWindow = []; }
+  constructor() { this.fluxes = []; this.hits = []; this.previousBands = [0, 0, 0]; this.drive = 1; this.previousFlux = 0; this.beforeFlux = 0; this.lastHit = -Infinity; this.lastSignal = -Infinity; this.referenceSamples = []; this.baseline = null; this.densityWindow = []; }
   push(bands, rms, time, bpm = 0) {
     this.started ??= time; const dt = Math.max(.001, Math.min(.1, time - (this.lastTime ?? time - .01))); this.lastTime = time;
     const energy = bands.reduce((a, b) => a + b, 0);
@@ -13,10 +13,12 @@ class RhythmDrive {
     const mean = this.fluxes.reduce((sum, value) => sum + value, 0) / Math.max(1, this.fluxes.length);
     const deviation = Math.sqrt(this.fluxes.reduce((sum, value) => sum + (value - mean) ** 2, 0) / Math.max(1, this.fluxes.length));
     if (rms > .0005) this.lastSignal = time;
-    if (this.fluxes.length > 15 && this.previousFlux > this.beforeFlux && this.previousFlux >= flux && this.previousFlux > Math.max(.06, mean * 1.1 + deviation * .35) && time - this.lastHit > .055) {
-      this.hits.push({ time: time - .01, weight: Math.max(.2, Math.min(1, this.previousFlux)) }); this.lastHit = time;
+    let onset = null;
+    if (rms > .0005 && this.fluxes.length > 15 && this.previousFlux > this.beforeFlux && this.previousFlux >= flux && this.previousFlux > Math.max(.06, mean * 1.1 + deviation * .35) && time - this.lastHit > .055) {
+      onset = { time: this.previousTime ?? time - .01, weight: Math.max(.2, Math.min(1, this.previousFlux)) };
+      this.hits.push(onset); this.lastHit = time;
     }
-    this.beforeFlux = this.previousFlux; this.previousFlux = flux;
+    this.beforeFlux = this.previousFlux; this.previousFlux = flux; this.previousTime = time;
     this.fluxes.push(flux); if (this.fluxes.length > 80) this.fluxes.shift();
     this.hits = this.hits.filter(hit => time - hit.time <= 1);
     const rate = this.hits.reduce((sum, hit) => sum + hit.weight, 0);
@@ -47,12 +49,12 @@ class RhythmDrive {
     const ratio = this.baseline ? this.measuredRate / this.baseline : 1;
     // Gentle density response: double the hits adds about 41% speed.
     const response = ratio > 1 ? Math.sqrt(ratio) : ratio ** .75;
-    const base = Math.max(.5, Math.min(1.6, .8 * (bpm > 0 ? bpm / 120 : 1)));
+    const base = Math.max(.9, Math.min(1.6, (bpm > 0 ? bpm / 120 : 1)));
     const density = active && this.baseline && Math.abs(ratio - 1) > .15 ? response : 1;
-    const target = active ? Math.max(.5, Math.min(2, base * density)) : .8;
+    const target = active ? Math.max(.9, Math.min(2, base * density)) : 1;
     const tau = target > this.drive ? .4 : .65;
     this.drive += (target - this.drive) * (1 - Math.exp(-dt / tau));
-    return { drive: active ? this.drive : .8, active, rate, learning: active && !this.baseline, baseline: this.baseline };
+    return { drive: active ? this.drive : 1, active, rate, learning: active && !this.baseline, baseline: this.baseline, onset };
   }
 }
 if (typeof module !== 'undefined') module.exports = { RhythmDrive };

@@ -34,7 +34,7 @@ async function mutateLibrary(operation) {
   finally { mutations--; if (!mutations) { signature = ''; await load(); } }
 }
 const players = new Map();
-let libraryHidden = !document.hasFocus();
+let libraryHidden = document.hidden;
 let workshopStarted = 0, emptyTimer;
 function beginWorkshop() {
   workshopStarted = performance.now(); clearTimeout(emptyTimer);
@@ -42,7 +42,7 @@ function beginWorkshop() {
 }
 function notice(text) { $('notice').textContent = text; }
 async function run(fn) { try { await fn(); } catch (error) { notice(error.message || 'Please try again.'); } }
-const previewLimit = 2;
+// Animate every visible card; offscreen players are disposed by the observer.
 function stopPreview(record) {
   clearTimeout(record.hoverTimer); record.generation = (record.generation || 0) + 1;
   record.player?.destroy(); record.player = null;
@@ -51,8 +51,7 @@ function stopPreview(record) {
 function refreshPreviews() {
   if (libraryHidden || document.hidden) return;
   const visible = [...players.entries()].filter(([, record]) => record.visible && !record.failed);
-  visible.sort((a, b) => Number(!!b[1].hovering) - Number(!!a[1].hovering));
-  const wanted = new Set(visible.slice(0, previewLimit).map(([, record]) => record));
+  const wanted = new Set(visible.map(([, record]) => record));
   for (const [host, record] of players) {
     record.wanted = wanted.has(record);
     if (record.wanted && !record.player && !record.previewPending) startPreview(record, host);
@@ -70,7 +69,7 @@ async function startPreview(record, host) {
     await record.player.start();
     if (record.poster && record.player && !record.player.error) record.poster.hidden = true;
   } catch (error) {
-    if (players.get(host) === record && !libraryHidden && error.message !== 'Preview paused.') { host.title = error.message; record.failed = true; }
+    if (generation === (record.generation || 0) && players.get(host) === record && !libraryHidden && error.message !== 'Preview paused.') { host.title = error.message; record.failed = true; }
   } finally {
     record.previewPending = false;
     if (players.get(host) === record && !libraryHidden) {
@@ -97,7 +96,7 @@ const observer = new IntersectionObserver(entries => {
 }, observerOptions);
 function cleanup() { observer.disconnect(); for (const record of players.values()) { clearTimeout(record.retryTimer); stopPreview(record); } players.clear(); }
 function setLibraryPaused(paused) {
-  paused = paused || document.hidden || !document.hasFocus();
+  paused = paused || document.hidden;
   if (libraryHidden === paused) return;
   libraryHidden = paused;
   if (paused) {
@@ -127,8 +126,6 @@ function render() {
     const preview = document.createElement('div'); preview.className = 'preview';
     if (item.url) {
       const record = { item, player: null }; players.set(preview, record); observer.observe(preview);
-      preview.onmouseenter = () => { record.hovering = true; refreshPreviews(); };
-      preview.onmouseleave = () => { record.hovering = false; refreshPreviews(); };
     }
     else if (item.preview) {
       const img = document.createElement('img'); img.src = item.preview; img.alt = item.title; img.loading = 'lazy'; img.decoding = 'async';
@@ -235,7 +232,6 @@ window.addEventListener('focus', () => { if (mode === 'local') run(() => load(tr
 window.dance.onLibraryHidden(setLibraryPaused);
 window.dance.onNativeError(message => notice(message));
 document.addEventListener('visibilitychange', () => setLibraryPaused(document.hidden));
-window.addEventListener('blur', () => setLibraryPaused(true));
 window.addEventListener('focus', () => setLibraryPaused(false));
 setInterval(() => { if (mode === 'local' && !document.hidden && !libraryHidden) run(() => load(true)); }, 5000);
 run(load);

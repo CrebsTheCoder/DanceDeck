@@ -160,7 +160,7 @@ class VideoAnimationPlayer {
           this.beatClock ||= new BeatPlaybackClock();
           const clock = this.beatClock.update(now, this.video.duration * 1000, this.beatState, this.video.currentTime / this.video.duration);
           this.smartBeats = clock.beats;
-          this.video.playbackRate = Math.max(.45, Math.min(16, clock.rate * this.video.duration));
+          this.video.playbackRate = Math.max(.15, Math.min(3.5, clock.rate * this.video.duration));
         } else if (!this.beatState?.enabled && this.timelineEpoch !== null && Number.isFinite(this.video.duration) && this.video.duration > 0) {
           const desired = Math.max(0, Date.now() - this.timelineEpoch) / 1000 * this.normalRate() % this.video.duration;
           const delta = Math.abs(this.video.currentTime - desired);

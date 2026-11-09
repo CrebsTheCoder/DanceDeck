@@ -31,7 +31,7 @@ Bring GIFs, animated images, and videos onto your Windows desktop. Build a chara
 | **Cached browsing** | Reopen saved Workshop pages immediately. Background checks replace the page only when results change. |
 | **Character controls** | Adjust size, playback FPS, opacity, horizontal and vertical flips, and click-through behavior. |
 | **Animation Sync** | Opt individual characters into one shared clock and FPS, with a restart button for the synced group. |
-| **Beat Sync** | Let system audio influence playback speed, with gradual changes and a 0.5×–2× speed limit. |
+| **Beat Sync** | Automatically choose music-driven Hero, Bullet, or Jump Cut curves, with manual overrides, intensity, and timing adjustment. |
 | **Library management** | Give animations custom names, configure them, or move their source files to the Recycle Bin. |
 | **Tray and startup** | Keep characters running after closing the library, and optionally restore your stage when Windows starts. |
 
@@ -121,6 +121,10 @@ Dance Deck has its own playback, controls, caching, and synchronization implemen
 
 Right-click a desktop character, or choose **Configure** from its library card, to open its control panel.
 
+**Snap Alignment** is on by default and remembers your choice. While dragging, a character snaps within about 10 screen pixels of another character's edges or center on the same monitor. Pink guides show an active match; release the mouse to hide them, or hold **Alt** to move freely. The visible sprite is measured once when the drag starts, so transparent padding and changing animation poses do not make the snap shake.
+
+For exact adjustments, choose another character under **Align With**, then use **Match Height**, **Align Feet**, **Align Top**, **Align Middle**, **Align Left**, or **Align Right**. The nearest character is selected first. Match Height keeps the character's feet in place; use Align Feet afterward to put both characters on the same baseline. Locked characters can be alignment references; unlock the character you want to move or resize. Positions and sizes remain saved across restarts.
+
 <table>
 <tr>
 <td width="310" align="center">
@@ -149,15 +153,29 @@ Drag a character with the left mouse button to move it. Transparent pixels pass 
 | Mode | Enable it in | Behavior |
 | :--- | :--- | :--- |
 | **Animation Sync** | A character's control panel | Checked characters share a clock and FPS. Unchecked characters keep their own playback. |
-| **Beat Sync** | The library's settings menu | System audio changes playback speed gradually. It does not automatically add characters to the shared group. |
+| **Beat Sync** | The library's settings menu | System audio drives speed curves on each detected beat. It does not automatically add characters to the shared group. |
 
 Changing FPS on a synced character updates the group's FPS. **Restart Synced Group** restarts only checked members. Leaving the group lets that character continue independently. Joining a running group starts decoding near its current phase to avoid rushing through old frames.
 
-Beat Sync begins at **0.8×**, learns the incoming rhythm, and adapts as the music changes. Dense sections can speed up movement and calmer sections can slow it down. Three seconds of silence clears the learned rhythm baseline. Toggle Beat Sync off and on to relearn; musical interpretation is approximate.
+Beat Sync acquires timing from audio attacks while the tempo analyzer learns the song. Each desktop frame follows the beat clock, with loopback buffering compensated. **Auto** is the default Speed Curve: sustained music uses Hero, isolated strong hits use Bullet, and busy percussive sections use Jump Cut. It waits for sustained changes, keeps a selection for at least four beats, and blends changes over a beat. You can also choose a curve manually in Settings:
+
+- **Hero:** smooth acceleration into each beat and slowdown between hits.
+- **Bullet:** a sharp burst followed by a long slow-motion tail.
+- **Jump Cut:** a fast hit followed by a near-hold; playback continues forward.
+
+**Intensity** blends between steady rhythm speed (0%) and the full curve (100%). **Timing** adjusts the curve by up to 250 ms: move right if hits feel late, left if early. Curve, intensity, and timing are saved between launches. Grouped characters share one curved transport; independent characters retain their own animation positions.
+
+The underlying rhythm speed starts at **1×** and adapts to tempo and transient density within **0.9×–2×**, so slower songs cannot drag the base playback below 0.9×. Curves add brief slow-motion accents and bursts with an overall **0.15×–3.5×** limit. The curves average to the underlying speed unless that limit clips an extreme setting. Silence releases the beat pulse and returns to 1×; three seconds clears the learned density baseline. Musical interpretation is approximate, and different GIF choreography can place poses at different points in a loop.
 
 ### Settings, tray, and startup
 
 Open the gear menu for **Run on startup**, **Beat Sync**, **Unlock All**, and **Clear All**.
+
+Setup closes the running app and its background processes before updating files, then reopens Dance Deck after a successful interactive install. Current versions exit gracefully; older or unresponsive versions are stopped after a short wait. Uninstall also closes the app first.
+
+**Run on startup** uses a current-user Windows sign-in task with no configured delay, normal CPU priority, and no administrator prompt. Installing an update migrates an existing enabled startup entry; startup stays off if it was disabled. Saved dancers restore from their source paths while the library opens, so they do not wait for a full library scan (older saved stages need one scan to upgrade). Turn startup off in Dance Deck's settings to remove the sign-in task. Windows still controls when a sign-in task can actually run.
+
+Beat Sync remembers its on/off setting across app restarts and Windows shutdown. If audio initialization stalls, it releases capture and lets you retry the toggle instead of staying disabled. A capture failure keeps your saved preference for the next launch.
 
 Enabling startup launches Dance Deck quietly in the tray and restores your saved desktop stage: positions, size, FPS, opacity, flips, click-through, and sync membership. Clearing the stage saves an empty stage; exiting normally preserves the stage for restoration.
 

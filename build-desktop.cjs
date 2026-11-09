@@ -10,9 +10,9 @@ fs.mkdirSync(path.join(output, 'app'), { recursive: true }); fs.mkdirSync(path.j
 const appFiles = [
   'desktop-entry.cjs', 'desktop-host.js', 'desktop-bridge.js', 'main.js',
   'index.html', 'style.css', 'renderer.js', 'controls.html', 'controls.css', 'controls.js',
-  'animation-sync.js', 'beat-clock.js', 'beat-worklet.js', 'gpu-presenter.js',
+  'animation-sync.js', 'beat-motion.js', 'beat-clock.js', 'beat-worklet.js', 'gpu-presenter.js',
   'media-cache.js', 'native-renderer.js', 'stage-bounds.js', 'player.js', 'rhythm-drive.js',
-  'smart-audio.js', 'startup-registry.js', 'steam-client.js', 'workshop.js',
+  'smart-audio.js', 'startup-registry.js', 'startup-task.ps1', 'steam-client.js', 'workshop.js',
 ];
 // Remove obsolete files from earlier builds without deleting unrelated output.
 for (const file of ['dancer.js', 'dancer.html', 'dancer.css', 'preload.js']) {

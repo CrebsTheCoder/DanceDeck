@@ -9,18 +9,17 @@ static class Host
     public static readonly ConcurrentQueue<JsonElement> Commands = new();
     public static readonly List<nint> Protected = new();
     public static string Ffmpeg = "";
+    public static bool SnapEnabled = true;
     public static readonly AnimationClock GroupClock = new();
-    static double groupEpoch, groupFPS = 30, globalBeatRate = .8;
-    static bool globalBeatEnabled;
+    static double groupEpoch, groupFPS = 30;
+    static BeatMotion globalBeat = new();
     public static double Now => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
     public static void ConfigureGroup(double epoch, double fps, double now) {
-        if (groupEpoch != epoch) { groupEpoch = epoch; GroupClock.Reset(now, Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - epoch) / 1000 * fps * (globalBeatEnabled ? globalBeatRate : 1)); }
-        groupFPS = Math.Clamp(fps, 1, 120); GroupClock.SetRate(groupFPS * (globalBeatEnabled ? globalBeatRate : 1), now);
+        if (groupEpoch != epoch) { groupEpoch = epoch; GroupClock.Reset(now, Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - epoch) / 1000 * fps * globalBeat.Rate(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())); }
+        groupFPS = Math.Clamp(fps, 1, 120); AdvanceGroup(now);
     }
-    public static void ConfigureBeat(bool enabled, double rate, double now) {
-        globalBeatEnabled = enabled; globalBeatRate = Math.Clamp(rate, .5, 2);
-        GroupClock.SetRate(groupFPS * (enabled ? globalBeatRate : 1), now);
-    }
+    public static void ConfigureBeat(BeatMotion beat, double now) { globalBeat = beat; AdvanceGroup(now); }
+    static void AdvanceGroup(double now) => GroupClock.SetRate(groupFPS * globalBeat.Rate(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), now);
     static volatile bool stopping;
     static readonly object output = new();
     public static void Emit(object value) { lock (output) Console.WriteLine(JsonSerializer.Serialize(value)); }
@@ -46,7 +45,7 @@ static class Host
     {
         try {
             Marshal.ThrowExceptionForHR(Win.SetCurrentProcessExplicitAppUserModelID("com.dancedeck.desktop"));
-            if (args.Length > 0 && args[0] == "--self-test") { FrameBuffer.SelfTest(); FrameGeometry.SelfTest(); AnimationClock.SelfTest(); return 0; }
+            if (args.Length > 0 && args[0] == "--self-test") { FrameBuffer.SelfTest(); FrameGeometry.SelfTest(); AnimationClock.SelfTest(); BeatMotion.SelfTest(); Alignment.SelfTest(); return 0; }
             if (args.Length > 0 && args[0] == "--input-target") return InputRoutingTest.Target();
             if (args.Length > 1 && args[0] == "--input-test") return InputRoutingTest.Run(args[1]);
             Console.InputEncoding = System.Text.Encoding.UTF8; Console.OutputEncoding = new System.Text.UTF8Encoding(false);
@@ -70,7 +69,7 @@ static class Host
                     if (ev.type == 0x2000 || ev.type == 0x2001) foreach (var dancer in Dancers.Values) if (ev.windowId == 0 || dancer.WindowId == ev.windowId) dancer.RestoreTexture(ev.type == 0x2001);
                     if (ev.type == 0x202 || ev.type == 0x204 || ev.type == 0x206 || ev.type == 0x207) foreach (var dancer in Dancers.Values) if (dancer.WindowId == ev.windowId) dancer.Dirty = true;
                 }
-                double now = Now; GroupClock.Advance(now);
+                double now = Now; AdvanceGroup(now);
                 foreach (var dancer in Dancers.Values.ToArray()) dancer.Tick(now);
                 if (Dancers.Count != 0) layer.Tick(now);
                 if (now - lastPointerCheck >= .033) {
@@ -87,6 +86,7 @@ static class Host
     {
         string op = Str(j, "op"), id = Str(j, "id");
         if (op == "quit") { stopping = true; return; }
+        if (op == "snap-settings") { SnapEnabled = Bool(j, "enabled"); return; }
         if (op == "protect") {
             Protected.Clear(); foreach (var value in j.GetProperty("handles").EnumerateArray()) if (long.TryParse(value.GetString(), out long hwnd)) Protected.Add(new nint(hwnd));
             RaiseProtected(); return;
@@ -100,6 +100,11 @@ static class Host
         switch (op) {
             case "close": d.Dispose(); break;
             case "bounds": d.Bounds((int)Num(j, "x"), (int)Num(j, "y"), (int)Num(j, "width"), (int)Num(j, "height")); break;
+            case "align":
+                string target = Str(j, "target"), mode = Str(j, "mode");
+                if (target != id && Dancers.TryGetValue(target, out var other) && d.AlignTo(other, mode)) Emit(new { type = "aligned", id });
+                else Emit(new { type = "aligned", id, error = "Choose another visible character to align with." });
+                break;
             case "show": d.Show(); break;
             case "raise": if (d.Visible) Win.SetWindowPos(d.Hwnd, Win.Topmost, 0, 0, 0, 0, 0x13); RaiseProtected(); break;
             case "opacity": d.Opacity = (float)Math.Clamp(Num(j, "value", 1), 0, 1); d.Dirty = true; break;
@@ -107,10 +112,10 @@ static class Host
             case "fps": d.SetFPS(Num(j, "value")); break;
             case "restart": d.Restart(); break;
             case "flip": d.FlipX = Bool(j, "x"); d.FlipY = Bool(j, "y"); d.Dirty = true; break;
-            case "beat": d.SetBeat(Bool(j, "enabled"), Num(j, "drive", .8)); break;
+            case "beat": d.SetBeat(BeatMotion.Read(j, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())); break;
             case "timeline": d.SetTimeline(Bool(j, "enabled"), Num(j, "epoch"), Num(j, "fps", 30)); break;
             case "capture": d.CapturePath = Str(j, "file"); d.Dirty = true; break;
-            case "stats": Emit(new { type = "stats", id, shared = d.Shared, frame = d.Current?.Index, clock = d.ClockPosition, rate = d.EffectiveRate, rendered = d.Rendered, decoded = d.Decode.Decoded, retainedFrames = d.Decode.Frames.Reader.Count + (d.Current == null ? 0 : 1), width = d.Current?.Width, height = d.Current?.Height, backend = d.Backend, memory = Process.GetCurrentProcess().PrivateMemorySize64, frameStorageBytes = FrameBuffer.ActiveBytes, managedHeapBytes = GC.GetTotalMemory(false), gcCommittedBytes = GC.GetGCMemoryInfo().TotalCommittedBytes, allocatedBytes = GC.GetTotalAllocatedBytes(), pooledFrameBytes = d.Decode.PooledBytes, frameAllocatedBytes = d.Decode.FrameAllocatedBytes, frameAllocations = d.Decode.FrameAllocations, frameReuses = d.Decode.FrameReuses, frameDiscards = d.Decode.FrameDiscards, decoderMemory = d.Decode.Memory, outputWidth = d.WindowWidth, outputHeight = d.WindowHeight }); break;
+            case "stats": Emit(new { type = "stats", id, shared = d.Shared, frame = d.Current?.Index, clock = d.ClockPosition, rate = d.EffectiveRate, rendered = d.Rendered, decoded = d.Decode.Decoded, retainedFrames = d.Decode.Frames.Reader.Count + (d.Current == null ? 0 : 1), width = d.Current?.Width, height = d.Current?.Height, backend = d.Backend, memory = Process.GetCurrentProcess().PrivateMemorySize64, frameStorageBytes = FrameBuffer.ActiveBytes, managedHeapBytes = GC.GetTotalMemory(false), gcCommittedBytes = GC.GetGCMemoryInfo().TotalCommittedBytes, allocatedBytes = GC.GetTotalAllocatedBytes(), pooledFrameBytes = d.Decode.PooledBytes, frameAllocatedBytes = d.Decode.FrameAllocatedBytes, frameAllocations = d.Decode.FrameAllocations, frameReuses = d.Decode.FrameReuses, frameDiscards = d.Decode.FrameDiscards, decoderMemory = d.Decode.Memory, outputWidth = d.WindowWidth, outputHeight = d.WindowHeight, content = d.ContentBounds, snapEnabled = SnapEnabled }); break;
         }
     }
 }
@@ -128,11 +133,13 @@ sealed class Dancer : IDisposable
     string gpuBackend = "unknown";
     public string Backend => forceLayered || clickThrough == true ? "win32-layered" : gpuBackend;
     public Frame? Current;
-    public bool Dirty = true, Visible, Locked, FlipX, FlipY, Shared, BeatEnabled;
-    public double TargetFPS, BeatRate = .8, SharedFPS = 30, Epoch;
+    public bool Dirty = true, Visible, Locked, FlipX, FlipY, Shared;
+    BeatMotion beat = new();
+    public double TargetFPS, SharedFPS = 30, Epoch;
     public float Opacity = 1;
     public int WindowWidth => width;
     public int WindowHeight => height;
+    public AlignmentRect? ContentBounds => ContentRect();
     public long Rendered;
     public string? CapturePath;
     readonly Win.WndProc callback;
@@ -142,8 +149,12 @@ sealed class Dancer : IDisposable
     bool gpuDirty = true, forceLayered;
     bool ready, destroyed, hidden, dragging, rightHeld;
     int width, height, dragX, dragY, dragCursorX, dragCursorY;
-    double lastState, lastOutline = double.NegativeInfinity;
+    double lastState;
     PixelBounds visiblePixels;
+    readonly AlignmentGuides guides = new();
+    AlignmentRect dragOutline;
+    readonly List<(AlignmentRect Rect, nint Monitor)> dragTargets = new();
+    bool snapped;
     bool? clickThrough;
     readonly bool originallyLayered;
     LayeredPresenter? layered;
@@ -185,6 +196,62 @@ sealed class Dancer : IDisposable
         Sdl.Require(Sdl.SDL_SetWindowPosition(Window, x, y));
         Dirty = true;
     }
+    AlignmentRect? ContentRect(PixelBounds? measured = null, int? size = null)
+    {
+        if (Current == null || !Win.GetWindowRect(Hwnd, out var bounds)) return null;
+        var pixels = measured ?? FrameGeometry.Measure(Current);
+        if (!pixels.HasArea) return null;
+        int w = size ?? bounds.right - bounds.left, h = size ?? bounds.bottom - bounds.top;
+        double scale = Math.Min((double)w / Current.Width, (double)h / Current.Height);
+        var destination = new Sdl.Rect { x = (float)((w - Current.Width * scale) / 2), y = (float)((h - Current.Height * scale) / 2), w = (float)(Current.Width * scale), h = (float)(Current.Height * scale) };
+        var rect = FrameGeometry.Project(pixels, destination, Current.Width, Current.Height, FlipX, FlipY);
+        return new(bounds.left + rect.x, bounds.top + rect.y, rect.w, rect.h);
+    }
+    public bool AlignTo(Dancer target, string mode)
+    {
+        if (Locked || destroyed || target.destroyed || Current == null) return false;
+        var pixels = FrameGeometry.Measure(Current);
+        if (ContentRect(pixels) is not AlignmentRect source || target.ContentRect() is not AlignmentRect other || !Win.GetWindowRect(Hwnd, out var bounds)) return false;
+        int x = bounds.left, y = bounds.top, w = bounds.right - bounds.left, h = bounds.bottom - bounds.top;
+        if (mode == "height") {
+            double dpi = Math.Max(1, Win.GetDpiForWindow(Hwnd) / 96.0);
+            int size = Math.Clamp((int)Math.Round(w * other.Height / source.Height), (int)(80 * dpi), (int)(5000 * dpi));
+            if (ContentRect(pixels, size) is not AlignmentRect scaled) return false;
+            x += (int)Math.Round(source.CenterX - scaled.CenterX);
+            y += (int)Math.Round(source.Bottom - scaled.Bottom);
+            w = h = size;
+        } else if (mode == "feet") y += (int)Math.Round(other.Bottom - source.Bottom);
+        else if (mode == "top") y += (int)Math.Round(other.Y - source.Y);
+        else if (mode == "middle") y += (int)Math.Round(other.CenterY - source.CenterY);
+        else if (mode == "left") x += (int)Math.Round(other.X - source.X);
+        else if (mode == "right") x += (int)Math.Round(other.Right - source.Right);
+        else return false;
+        Bounds(x, y, w, h); State(); return true;
+    }
+    void BeginAlignment()
+    {
+        dragTargets.Clear(); snapped = false;
+        visiblePixels = Current == null ? default : FrameGeometry.Measure(Current);
+        dragOutline = ContentRect(visiblePixels) is AlignmentRect rect
+            ? rect with { X = rect.X - dragX, Y = rect.Y - dragY } : new(0, 0, width, height);
+        foreach (var other in Host.Dancers.Values)
+            if (other != this && other.Visible && other.Opacity > 0 && other.ContentRect() is AlignmentRect peer)
+                dragTargets.Add((peer, Win.MonitorFromWindow(other.Hwnd, 2)));
+    }
+    void DragTo(int x, int y)
+    {
+        var source = dragOutline with { X = x + dragOutline.X, Y = y + dragOutline.Y };
+        snapped = false;
+        if (Host.SnapEnabled && (Win.GetAsyncKeyState(0x12) & 0x8000) == 0) {
+            var monitor = Win.MonitorFromPoint(new Win.Point { x = (int)source.CenterX, y = (int)source.CenterY }, 2);
+            var snap = Alignment.Snap(source, dragTargets.Where(t => t.Monitor == monitor).Select(t => t.Rect), 10 * Math.Max(1, Win.GetDpiForWindow(Hwnd) / 96.0));
+            x += (int)Math.Round(snap.DX); y += (int)Math.Round(snap.DY);
+            snapped = snap.GuideX.HasValue || snap.GuideY.HasValue;
+            source = source with { X = x + dragOutline.X, Y = y + dragOutline.Y };
+            guides.Show(source, snap);
+        } else guides.Dispose();
+        Win.SetWindowPos(Hwnd, 0, x, y, 0, 0, 0x15);
+    }
     public void Show()
     {
         if (hidden || !ready) return;
@@ -192,7 +259,7 @@ sealed class Dancer : IDisposable
         Win.GetCursorPos(out var cursor); UpdateInterest(cursor.x, cursor.y);
         Win.SetWindowPos(Hwnd, Win.Topmost, 0, 0, 0, 0, 0x13); Host.RaiseProtected();
     }
-    double IndependentRate => BeatEnabled ? BeatRate : TargetFPS > 0 ? Math.Clamp(TargetFPS / Decode.FPS, .1, 16) : 1;
+    double IndependentRate => beat.Enabled ? beat.Rate(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) : TargetFPS > 0 ? Math.Clamp(TargetFPS / Decode.FPS, .1, 16) : 1;
     public double ClockPosition => Shared ? Host.GroupClock.Position : ownClock.Position;
     public double EffectiveRate => Shared ? Host.GroupClock.Rate / Math.Max(1, Decode.FPS) : ownClock.Rate;
     public int WaitMilliseconds(double now) {
@@ -201,15 +268,15 @@ sealed class Dancer : IDisposable
         double delay = Shared ? (sharedNext - Host.GroupClock.Position) / Host.GroupClock.Rate : (sourceEnd - ownClock.Position) / ownClock.Rate;
         return Math.Clamp((int)(delay * 1000), 1, 16);
     }
-    public void SetBeat(bool enabled, double rate) {
-        double now = Host.Now; BeatEnabled = enabled; BeatRate = Math.Clamp(rate, .5, 2);
-        ownClock.SetRate(IndependentRate, now); if (Shared) Host.ConfigureBeat(enabled, BeatRate, now);
+    public void SetBeat(BeatMotion value) {
+        double now = Host.Now; beat = value;
+        ownClock.SetRate(IndependentRate, now); if (Shared) Host.ConfigureBeat(beat, now);
     }
     public void SetFPS(double fps) { TargetFPS = fps; ownClock.SetRate(IndependentRate, Host.Now); }
     public void SetTimeline(bool enabled, double epoch, double fps) {
         double now = Host.Now; bool wasShared = Shared, reset = wasShared && enabled && Epoch != epoch;
         if (enabled) {
-            Host.ConfigureBeat(BeatEnabled, BeatRate, now);
+            Host.ConfigureBeat(beat, now);
             Host.ConfigureGroup(epoch, fps, now); Shared = true; SharedFPS = fps; Epoch = epoch;
             if (reset) Restart();
             else if (!wasShared) Restart();
@@ -269,7 +336,6 @@ sealed class Dancer : IDisposable
         nint nextTexture = texture;
         bool changed = texture == 0 || textureWidth != frame.Width || textureHeight != frame.Height;
         if (changed) {
-            lastOutline = double.NegativeInfinity;
             nextTexture = Sdl.SDL_CreateTexture(Renderer, 0x16362004, 1, frame.Width, frame.Height);
             if (nextTexture == 0) throw new InvalidOperationException(Sdl.Error);
             Sdl.SDL_SetTextureBlendMode(nextTexture, 1); Sdl.SDL_SetTextureScaleMode(nextTexture, 1);
@@ -316,12 +382,11 @@ sealed class Dancer : IDisposable
         Sdl.Require(Sdl.SDL_RenderTextureRotated(Renderer, texture, 0, ref destination, 0, 0, flip));
         if (dragging) {
             double now = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
-            // Only scan while held, at most about eight times a second.
-            if (now - lastOutline >= .12) { visiblePixels = FrameGeometry.Measure(frame); lastOutline = now; }
+            // Geometry is frozen for the drag so animation poses cannot shake the snap.
             var outline = FrameGeometry.Project(visiblePixels, destination, frame.Width, frame.Height, FlipX, FlipY);
             if (outline.w > 0 && outline.h > 0) {
                 Sdl.SDL_SetRenderDrawColor(Renderer, 199, 251, 101, 255); Sdl.SDL_RenderRect(Renderer, ref outline);
-                Sdl.SDL_RenderDebugText(Renderer, outline.x + 4, outline.y + 4, $"X {bounds.left} Y {bounds.top}");
+                Sdl.SDL_RenderDebugText(Renderer, outline.x + 4, outline.y + 4, snapped ? "ALIGNED - ALT = FREE" : $"X {bounds.left} Y {bounds.top}");
             }
         }
         if (CapturePath != null) {
@@ -380,21 +445,21 @@ sealed class Dancer : IDisposable
             if (msg == 0x201 && !Locked) {
                 Win.GetCursorPos(out var cursor); Win.GetWindowRect(Hwnd, out var rect);
                 if (!Hit(cursor.x, cursor.y)) return 0;
-                dragging = true; lastOutline = double.NegativeInfinity; dragX = rect.left; dragY = rect.top; dragCursorX = cursor.x; dragCursorY = cursor.y; Win.SetCapture(Hwnd); Dirty = true; return 0;
+                dragging = true; dragX = rect.left; dragY = rect.top; dragCursorX = cursor.x; dragCursorY = cursor.y; BeginAlignment(); Win.SetCapture(Hwnd); Dirty = true; return 0;
             }
             if (msg == 0x200 && dragging) {
-                Win.GetCursorPos(out var cursor); Win.SetWindowPos(Hwnd, 0, dragX + cursor.x - dragCursorX, dragY + cursor.y - dragCursorY, 0, 0, 0x15);
+                Win.GetCursorPos(out var cursor); DragTo(dragX + cursor.x - dragCursorX, dragY + cursor.y - dragCursorY);
                 Dirty = true; double now = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
                 if (now - lastState > .04) { State(); lastState = now; } return 0;
             }
             if (msg == 0x202 && dragging) { EndDrag(); State(); return 0; }
             if (msg == 0x204 && !Locked) { Win.GetCursorPos(out var cursor); if (!Hit(cursor.x, cursor.y)) return 0; rightHeld = true; Win.SetCapture(Hwnd); return 0; }
             if (msg == 0x205 && rightHeld) { rightHeld = false; Win.ReleaseCapture(); Host.Emit(new { type = "menu", id = Id }); return 0; }
-            if (msg == 0x215) { dragging = false; rightHeld = false; Dirty = true; }
+            if (msg == 0x215) { dragging = false; rightHeld = false; guides.Dispose(); dragTargets.Clear(); Dirty = true; }
         } catch (Exception e) { Host.Emit(new { type = "interaction-error", id = Id, message = e.Message }); }
         return Win.CallWindowProcW(previous, hwnd, msg, w, l);
     }
-    public void EndDrag() { if (dragging || rightHeld) Win.ReleaseCapture(); dragging = false; rightHeld = false; Dirty = true; }
+    public void EndDrag() { if (dragging || rightHeld) Win.ReleaseCapture(); dragging = false; rightHeld = false; guides.Dispose(); dragTargets.Clear(); Dirty = true; }
     void State() { if (Win.GetWindowRect(Hwnd, out var r)) Host.Emit(new { type = "bounds", id = Id, final = !dragging, x = r.left, y = r.top, width = r.right - r.left, height = r.bottom - r.top }); }
     public void Dispose()
     {

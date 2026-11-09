@@ -1,6 +1,18 @@
 const $ = id => document.getElementById(id);
+let alignmentBusy = false, lastControlState;
+const alignModes = { alignHeight: 'height', alignFeet: 'feet', alignTop: 'top', alignMiddle: 'middle', alignLeft: 'left', alignRight: 'right' };
 function paint(state) {
   if (!state) return;
+  lastControlState = state;
+  $('snapAlignment').checked = state.snapAlignment !== false;
+  const select = $('alignTarget'), selected = select.value;
+  select.replaceChildren();
+  for (const target of state.alignmentTargets || []) { const option = document.createElement('option'); option.value = target.id; option.textContent = target.name; select.append(option); }
+  if ([...select.options].some(option => option.value === selected)) select.value = selected;
+  const canAlign = state.active && !state.locked && select.options.length > 0;
+  select.disabled = !canAlign || alignmentBusy;
+  for (const id of Object.keys(alignModes)) $(id).disabled = !canAlign || alignmentBusy;
+  $('alignHint').textContent = !state.active ? 'Add this character to the desktop first.' : state.locked ? 'Turn off Click Through to align this character.' : !select.options.length ? 'Add another character to align with.' : 'Matches the visible sprite, ignoring transparent padding.';
   $('name').textContent = state.name; $('name').title = state.name;
   $('format').textContent = `${state.format} / ${state.synced ? 'SYNCED' : 'INDEPENDENT'}`;
   const original = state.originalSize || 260;
@@ -23,6 +35,14 @@ async function action(name, value) {
   catch (error) { $('error').textContent = error.message; }
 }
 $('size').oninput = () => { $('sizeValue').value = $('size').value; action('size', Number($('size').value)); };
+$('snapAlignment').onchange = () => action('snap', $('snapAlignment').checked);
+for (const [id, mode] of Object.entries(alignModes)) $(id).onclick = async () => {
+  const target = $('alignTarget').value;
+  if (!target || alignmentBusy) return;
+  alignmentBusy = true; paint(lastControlState);
+  await action('align', { target, mode });
+  alignmentBusy = false; paint(lastControlState);
+};
 $('fps').oninput = () => { $('fpsValue').value = $('fps').value; action('fps', Number($('fps').value)); };
 for (const name of ['size', 'fps', 'opacity']) {
   const input = $(name + 'Value');

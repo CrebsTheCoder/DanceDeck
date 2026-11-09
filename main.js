@@ -5,7 +5,8 @@ const { MediaCache } = require('./media-cache');
 const { NativeRenderer } = require('./native-renderer');
 const { restoreBounds } = require('./stage-bounds');
 const { AnimationSync } = require('./animation-sync');
-const { readStartup } = require('./startup-registry');
+const { BeatMotion } = require('./beat-motion');
+const { readStartup, setStartup } = require('./startup-registry');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -23,16 +24,26 @@ let saveQueue = Promise.resolve();
 let restoringStage = false;
 function saveStage(failedRecords = []) {
   if (quitting || restoringStage || !settings) return Promise.resolve();
-  settings.stage = [...dancers.values()].filter(w => !w.isDestroyed()).map(w => ({ id: w.assetId, bounds: w.getBounds(), size: w.targetSize, fps: w.fps, opacity: w.characterOpacity, flipX: !!w.flipX, flipY: !!w.flipY, locked: !!w.locked, animationSync: animationSync.has(w) })).concat(failedRecords);
+  settings.stage = [...dancers.values()].filter(w => !w.isDestroyed()).map(w => ({ id: w.assetId, file: assets.get(w.assetId), bounds: w.getBounds(), size: w.targetSize, fps: w.fps, opacity: w.characterOpacity, flipX: !!w.flipX, flipY: !!w.flipY, locked: !!w.locked, animationSync: animationSync.has(w) })).concat(failedRecords);
   settings.animationClock = { fps: animationSync.fps };
   return save();
 }
 let captureDeadline = 0;
-let beatState = { enabled: false, bpm: 0, drive: .8, epoch: Date.now() };
+let beatState = { enabled: false, bpm: 0, drive: 1, epoch: Date.now() };
+ipcMain.handle('beat-settings-get', event => main && event.sender === main.webContents ? BeatMotion.settings(settings.beatMotion) : null);
+ipcMain.handle('beat-settings-set', async (event, value) => {
+  if (!main || event.sender !== main.webContents) return;
+  settings.beatMotion = BeatMotion.settings(value); await save(); return settings.beatMotion;
+});
+ipcMain.handle('beat-enabled-get', event => main && event.sender === main.webContents ? settings.beatSyncEnabled === true : false);
+ipcMain.handle('beat-enabled-set', async (event, enabled) => {
+  if (!main || event.sender !== main.webContents || typeof enabled !== 'boolean') return;
+  settings.beatSyncEnabled = enabled; await save(); return enabled;
+});
 ipcMain.handle('beat-arm', event => { if (main && event.sender === main.webContents) captureDeadline = Date.now() + 15000; });
 ipcMain.on('beat-update', (event, value) => {
   if (!main || event.sender !== main.webContents || !value || typeof value.enabled !== 'boolean') return;
-  beatState = { enabled: value.enabled, bpm: Number.isFinite(value.bpm) && value.bpm >= 65 && value.bpm <= 180 ? value.bpm : 0, epoch: Number.isFinite(value.epoch) ? value.epoch : Date.now(), drive: Number.isFinite(value.drive) ? Math.max(.5, Math.min(2, value.drive)) : .8, rhythmActive: !!value.rhythmActive, learningBaseline: !!value.learningBaseline };
+  beatState = { enabled: value.enabled, bpm: Number.isFinite(value.bpm) && value.bpm >= 65 && value.bpm <= 180 ? value.bpm : 0, epoch: Number.isFinite(value.epoch) ? value.epoch : Date.now(), drive: Number.isFinite(value.drive) ? Math.max(.9, Math.min(2, value.drive)) : 1, rhythmActive: !!value.rhythmActive, learningBaseline: !!value.learningBaseline, updatedAt: Date.now(), ...BeatMotion.settings(value), ...BeatMotion.selection(value) };
   main.webContents.setBackgroundThrottling(!beatState.enabled);
   for (const w of dancers.values()) w.webContents.send('beat-state', beatState);
   main.webContents.send('beat-state', beatState);
@@ -54,7 +65,7 @@ function startupState() { return readStartup(startupOptions()); }
 ipcMain.handle('startup-get', () => startupState());
 ipcMain.handle('startup-set', async (_, enabled) => {
   if (typeof enabled !== 'boolean') throw new Error('Invalid startup setting.');
-  app.setLoginItemSettings({ ...startupOptions(), openAtLogin: enabled, enabled });
+  await setStartup(startupOptions(), enabled);
   const actual = await startupState();
   if (actual !== enabled) throw new Error('Windows did not apply the startup change. Please try again.');
   return actual;
@@ -92,6 +103,27 @@ function removed(id) {
 }
 function displayName(id) { const file = assets.get(id); return settings.labels[id] || (file ? path.basename(file, path.extname(file)) : 'Animation'); }
 function preferences(id) { return { size: 260, fps: 0, opacity: 1, flipX: false, flipY: false, ...settings.animations?.[id] }; }
+async function indexFile(file) {
+  const canonical = await fs.realpath(file).catch(() => null); if (!canonical) return null;
+  const stat = await fs.stat(canonical).catch(() => null); if (!stat) return null;
+  const key = canonical.toLowerCase(), id = digest(key), legacyIds = [...new Set([digest(file), digest(canonical)])];
+  assets.set(id, canonical);
+  const info = assetInfo.get(id) || {};
+  if (info.size !== stat.size || info.mtime !== stat.mtimeMs) delete info.hash;
+  Object.assign(info, { file: canonical, key, legacyIds, size: stat.size, mtime: stat.mtimeMs }); assetInfo.set(id, info);
+  if (settings.deletedContents.length) info.hash = await fileHash(info);
+  for (const legacy of legacyIds) {
+    if (legacy !== id && settings.animations[legacy] && !settings.animations[id]) { settings.animations[id] = settings.animations[legacy]; indexDirty = true; }
+    for (const record of settings.stage || []) if (legacy !== id && record.id === legacy) { record.id = id; indexDirty = true; }
+    if (settings.hiddenAssets.includes(legacy)) {
+      if (!settings.deletedPaths[key]) { settings.deletedPaths[key] = true; indexDirty = true; }
+      const hash = await fileHash(info); info.hash = hash;
+      if (hash && !settings.deletedContents.includes(hash)) { settings.deletedContents.push(hash); indexDirty = true; }
+    }
+  }
+  const itemId = file.match(/[\\/]3474900[\\/](\d+)[\\/]/)?.[1];
+  return { id, name: displayName(id), format: path.extname(file).slice(1).toUpperCase(), url: `dance-asset://media/${id}`, fps: preferences(id).fps, itemId, subscribers: workshopMetadata.get(itemId)?.subscribers ?? null, source: itemId ? 'STEAM WORKSHOP' : 'YOUR FILES' };
+}
 async function scan(folder, depth = 0) {
   if (depth > 5) return [];
   const entries = await fs.readdir(folder, { withFileTypes: true }).catch(() => []);
@@ -100,24 +132,7 @@ async function scan(folder, depth = 0) {
     const file = path.join(folder, entry.name);
     if (entry.isDirectory()) result.push(...await scan(file, depth + 1));
     else if (entry.isFile() && formats.has(path.extname(file).toLowerCase())) {
-      const canonical = await fs.realpath(file).catch(() => null); if (!canonical) continue;
-      const stat = await fs.stat(canonical).catch(() => null); if (!stat) continue;
-      const key = canonical.toLowerCase(), id = digest(key), legacyIds = [...new Set([digest(file), digest(canonical)])];
-      assets.set(id, canonical);
-      const info = assetInfo.get(id) || {};
-      if (info.size !== stat.size || info.mtime !== stat.mtimeMs) delete info.hash;
-      Object.assign(info, { file: canonical, key, legacyIds, size: stat.size, mtime: stat.mtimeMs }); assetInfo.set(id, info);
-      for (const legacy of legacyIds) {
-        if (legacy !== id && settings.animations[legacy] && !settings.animations[id]) { settings.animations[id] = settings.animations[legacy]; indexDirty = true; }
-        for (const record of settings.stage || []) if (legacy !== id && record.id === legacy) { record.id = id; indexDirty = true; }
-        if (settings.hiddenAssets.includes(legacy)) {
-          if (!settings.deletedPaths[key]) { settings.deletedPaths[key] = true; indexDirty = true; }
-          const hash = await fileHash(info); info.hash = hash;
-          if (hash && !settings.deletedContents.includes(hash)) { settings.deletedContents.push(hash); indexDirty = true; }
-        }
-      }
-      const itemId = file.match(/[\\/]3474900[\\/](\d+)[\\/]/)?.[1];
-      result.push({ id, name: displayName(id), format: path.extname(file).slice(1).toUpperCase(), url: `dance-asset://media/${id}`, fps: preferences(id).fps, itemId, subscribers: workshopMetadata.get(itemId)?.subscribers ?? null, source: itemId ? 'STEAM WORKSHOP' : 'YOUR FILES' });
+      const item = await indexFile(file); if (item) result.push(item);
     }
   }
   return result;
@@ -137,7 +152,12 @@ function changed() {
 function controlState() {
   const file = assets.get(controlAssetId); if (!file) return null;
   const live = controlTarget && !controlTarget.isDestroyed() ? controlTarget : null, pref = preferences(controlAssetId);
-  return { name: displayName(controlAssetId), format: path.extname(file).slice(1).toUpperCase(), size: live?.targetSize ?? pref.size, originalSize: live?.originalSize || 260, fps: animationSync.has(live) ? animationSync.fps : live?.fps ?? pref.fps, opacity: live?.characterOpacity ?? pref.opacity, locked: !!live?.locked, synced: animationSync.has(live), flipX: live ? !!live.flipX : pref.flipX, flipY: live ? !!live.flipY : pref.flipY, active: !!live };
+  const origin = live?.getBounds();
+  const alignmentTargets = [...dancers.values()].filter(w => w !== live && !w.isDestroyed()).map((w, i) => {
+    const bounds = w.getBounds();
+    return { id: w.id, name: `${displayName(w.assetId)} (${i + 1})`, distance: origin ? Math.hypot(bounds.x + bounds.width / 2 - origin.x - origin.width / 2, bounds.y + bounds.height / 2 - origin.y - origin.height / 2) : 0 };
+  }).sort((a, b) => a.distance - b.distance);
+  return { snapAlignment: settings.snapAlignment !== false, alignmentTargets, name: displayName(controlAssetId), format: path.extname(file).slice(1).toUpperCase(), size: live?.targetSize ?? pref.size, originalSize: live?.originalSize || 260, fps: animationSync.has(live) ? animationSync.fps : live?.fps ?? pref.fps, opacity: live?.characterOpacity ?? pref.opacity, locked: !!live?.locked, synced: animationSync.has(live), flipX: live ? !!live.flipX : pref.flipX, flipY: live ? !!live.flipY : pref.flipY, active: !!live };
 }
 async function getJSON(url, options) {
   const response = await net.fetch(url, { ...options, signal: AbortSignal.timeout(15000) });
@@ -170,9 +190,14 @@ app.whenReady().then(async () => {
   settings = JSON.parse(await fs.readFile(settingsPath, 'utf8').catch(() => fs.readFile(path.join(app.getPath('appData'), 'dance-deck', 'settings.json'), 'utf8').catch(() => '{"folders":[]}')));
   if (!Array.isArray(settings.folders)) settings.folders = [];
   settings.animations ||= {}; settings.hiddenAssets ||= [];
+  nativeRenderer.snapEnabled = settings.snapAlignment !== false;
   if (Number.isFinite(settings.animationClock?.fps)) animationSync.fps = Math.max(1, Math.min(120, settings.animationClock.fps));
   settings.workshopCache ||= {};
   settings.labels ||= {}; settings.deletedPaths ||= {}; settings.deletedContents ||= []; settings.fingerprints ||= {};
+  if (!settings.autoCurveMigration) {
+    settings.beatMotion = { ...BeatMotion.settings(settings.beatMotion), curve: 'auto' };
+    settings.autoCurveMigration = true; await save();
+  }
   if (!settings.originalTimingMigration) {
     for (const pref of Object.values(settings.animations)) if (pref.fps === 45) pref.fps = 0;
     settings.originalTimingMigration = true; await save();
@@ -191,11 +216,12 @@ app.whenReady().then(async () => {
   main = new BrowserWindow({ show: !process.argv.includes('--startup'), icon: appIcon, width: 1220, height: 850, minWidth: 820, minHeight: 600, backgroundColor: '#f5f0e6', autoHideMenuBar: true });
   main.on('close', event => { if (!quitting) { event.preventDefault(); main.hide(); if (controlWindow && !controlWindow.isDestroyed()) controlWindow.close(); } });
   const libraryVisibility = () => {
-    const paused = !main.isVisible() || main.isMinimized() || !main.isFocused();
+const paused = !main.isVisible() || main.isMinimized();
     if (paused) mediaCache.cancelPreviews();
     main.webContents.send('library-hidden', paused);
   };
-  for (const event of ['hide', 'show', 'minimize', 'restore', 'blur', 'focus']) main.on(event, libraryVisibility);
+  for (const event of ['hide', 'show', 'minimize', 'restore']) main.on(event, libraryVisibility);
+  main.webContents.on('dom-ready', libraryVisibility);
   main.webContents.session.setDisplayMediaRequestHandler(async (request, callback) => {
     const frame = main.webContents.mainFrame;
     if (Date.now() > captureDeadline || !request.audioRequested || request.frame?.routingId !== frame.routingId || request.frame?.processId !== frame.processId) { callback({}); return; }
@@ -215,14 +241,24 @@ app.whenReady().then(async () => {
   ]));
   main.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   main.webContents.on('will-navigate', event => event.preventDefault());
-  await main.loadFile(path.join(__dirname, 'index.html'));
+  const libraryLoaded = main.loadFile(path.join(__dirname, 'index.html'));
+  // Native dancers can restore while the hidden library initializes.
+  libraryLoaded.catch(error => console.error('Library startup failed:', error.message));
   if (process.argv.includes('--startup')) {
-    const saved = (settings.stage || []).slice(0, 16), failed = [], available = new Set((await library()).map(item => item.id));
+    const saved = (settings.stage || []).slice(0, 16), failed = [];
+    // Older settings need one full scan; new records contain their exact source path.
+    if (saved.some(record => !record.file)) await library();
+    for (const record of saved) if (record.file && formats.has(path.extname(record.file).toLowerCase())) {
+      const item = await indexFile(record.file);
+      if (item && !removed(item.id)) record.id = item.id;
+    }
+    const available = new Set([...assets.keys()].filter(id => !removed(id)));
     restoringStage = true;
     try { for (const record of saved) if (available.has(record.id)) { try { await spawnDancer(record.id, record); } catch (error) { failed.push(record); console.error('Character restore failed:', error.message); } } }
     finally { restoringStage = false; }
     await saveStage(failed);
   }
+  await libraryLoaded;
 });
 function mediaURL(file) { const id = digest(file.toLowerCase()); assets.set(id, file); return `dance-asset://media/${id}`; }
 async function mediaSource(id, preview = false, edge = 4096) {
@@ -339,6 +375,13 @@ ipcMain.handle('controls-action', async (event, action, value) => {
   if (action === 'dismiss') { controlWindow.close(); return; }
   if (action === 'remove') { if (w) w.close(); else controlWindow.close(); return; }
   const pref = preferences(controlAssetId);
+  if (action === 'snap') { settings.snapAlignment = !!value; nativeRenderer.snapEnabled = !!value; nativeRenderer.send({ op: 'snap-settings', enabled: !!value }); }
+  if (action === 'align') {
+    if (!w || w.isDestroyed() || w.locked) throw new Error('Choose an unlocked character on the desktop first.');
+    const target = dancers.get(value?.target);
+    if (!target || target === w || target.isDestroyed() || !['height', 'feet', 'top', 'middle', 'left', 'right'].includes(value?.mode)) throw new Error('Choose another character to align with.');
+    await w.align(target.id, value.mode); pref.size = w.targetSize;
+  }
   if (action === 'opacity' && Number.isFinite(value)) { pref.opacity = Math.max(0, Math.min(1, value)); if (w) { w.characterOpacity = pref.opacity; w.setOpacity(pref.opacity); } }
   if (action === 'size' && Number.isFinite(value)) { value = value / 100 * (w?.originalSize || 260); pref.size = Math.max(80, Math.min(5000, Math.round(value))); if (w) resizeDancer(w, pref.size); }
   if (action === 'fps' && Number.isFinite(value)) {

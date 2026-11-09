@@ -23,6 +23,7 @@ ShowInstDetails nevershow
 !insertmacro MUI_LANGUAGE "English"
 Section "Dance Deck"
   SetShellVarContext current
+  Call CloseDanceDeck
   SetOutPath "$INSTDIR"
   File /r /x "self-test*" /x "*.log" /x "*.xml" /x "*.pdb" "..\build-webview2\*"
   ; Evergreen runtime is shared across apps; Microsoft's signed bootstrapper exits
@@ -44,13 +45,39 @@ Section "Dance Deck"
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Dance Deck"
   StrCmp $0 "" +2 0
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Dance Deck" '$\"$INSTDIR\Dance Deck.exe$\" --startup'
+  ; Upgrade only an existing enabled startup choice; never enable startup by default.
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\app\startup-task.ps1" -Mode Migrate -Executable "$INSTDIR\Dance Deck.exe"'
+  Pop $0
 SectionEnd
 Function .onInstSuccess
   IfSilent +2 0
   ExecShell "open" "$INSTDIR\Dance Deck.exe"
 FunctionEnd
+!macro CloseDanceDeck PREFIX
+Function ${PREFIX}CloseDanceDeck
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File /oname=close-app.ps1 "close-app.ps1"
+close_retry:
+  DetailPrint "Closing Dance Deck before replacing files..."
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\close-app.ps1" -InstallDir "$INSTDIR"'
+  Pop $0
+  StrCmp $0 "0" close_done
+  IfSilent close_abort
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Dance Deck could not be closed. Close it from the tray, then choose Retry." IDRETRY close_retry
+close_abort:
+  SetErrorLevel 1
+  Abort
+close_done:
+FunctionEnd
+!macroend
+!insertmacro CloseDanceDeck ""
+!insertmacro CloseDanceDeck "un."
 Section "Uninstall"
   SetShellVarContext current
+  Call un.CloseDanceDeck
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\app\startup-task.ps1" -Mode Disable -Executable "$INSTDIR\Dance Deck.exe"'
+  Pop $0
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Dance Deck"
   StrCmp $0 '$\"$INSTDIR\Dance Deck.exe$\" --startup' 0 +2
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Dance Deck"

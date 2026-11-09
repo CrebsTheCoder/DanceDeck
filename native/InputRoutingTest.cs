@@ -108,6 +108,17 @@ static class InputRoutingTest
             Check(false, target, "Flipped transparent padding passes through", background);
             dancer.FlipX = dancer.FlipY = false; dancer.Dirty = true;
             Check(false, dancer.Hwnd, "Flipping back restores opaque hit testing", 0xff);
+            dancer.SetLocked(true);
+            nint beforeGuides = Win.GetForegroundWindow();
+            using (var guides = new AlignmentGuides()) {
+                var source = new AlignmentRect(-4, -4, 8, 8);
+                guides.Show(source, new AlignmentSnap(0, 0, null, 0, null, source));
+                if (Win.WindowFromPoint(point) != target) throw new Exception("Alignment guide intercepted input.");
+                if (Win.GetForegroundWindow() != beforeGuides) throw new Exception("Alignment guide stole focus.");
+                if (Pixel() != 0xeb58ef) throw new Exception("Alignment guide was not composited above the sprite.");
+            }
+            if (Pixel() == 0xeb58ef) throw new Exception("Alignment guide remained after release.");
+            Console.WriteLine("Alignment guides render above sprites, pass input through, preserve focus and dispose cleanly.");
             return 0;
         } catch (Exception e) { Console.Error.WriteLine(e); return 1; }
         finally {

@@ -11,3 +11,4 @@ header{background-color:#087bff;background-image:radial-gradient(#17171722 .8px,
 
 #close,#remove{background:#ef4444;color:#171717}
 #close:hover,#remove:hover{background:#dc2626;color:#fffdf7}
+.alignment{border-top:2px solid;padding:12px 0}.alignment-help{font-size:11px;line-height:1.45;color:#625d56;margin:8px 0}.align-label{display:block;font-size:10px;font-weight:900;margin:12px 0 6px}.alignment select{width:100%;min-height:35px;border:2px solid #171717;background:#eae5db;font:12px Arial;padding:6px;overflow:hidden;text-overflow:ellipsis}.align-actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:10px}.align-actions button{background:#c7fb65;padding:10px 4px;font-size:10px}button:disabled{opacity:.4;cursor:default;box-shadow:none;transform:none}.alignment select:focus-visible,.align-actions button:focus-visible{outline:3px solid #087bff;outline-offset:2px}

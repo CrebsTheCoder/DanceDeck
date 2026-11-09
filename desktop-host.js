@@ -42,7 +42,7 @@ readline.createInterface({ input: process.stdin }).on('line', async line => {
       const w = windows.get(m.window); if (!w || w.destroyed) return;
       const event = { sender: w.webContents };
       // No legacy dancer IPC can originate in a library or controls WebView.
-      const allowed = w.page === 'controls.html' ? new Set(['controls-get', 'controls-action']) : new Set(['media-source','media-poster','library','startup-get','startup-set','beat-arm','beat-update','library-configure','library-delete','library-rename','library-modal','add-folder','spawn','stage','workshop-search','workshop-item','download-item']);
+      const allowed = w.page === 'controls.html' ? new Set(['controls-get', 'controls-action']) : new Set(['media-source','media-poster','library','startup-get','startup-set','beat-arm','beat-update','beat-settings-get','beat-settings-set','beat-enabled-get','beat-enabled-set','library-configure','library-delete','library-rename','library-modal','add-folder','spawn','stage','workshop-search','workshop-item','download-item']);
       if (!allowed.has(m.channel)) throw new Error('This window cannot perform that action.');
       try {
         if (m.invoke) { const fn = handlers.get(m.channel); if (!fn) throw new Error('Unknown action.'); const value = await fn(event, ...(m.args || [])); send({ type: 'result', window: w.id, id: m.id, value: rewrite(value) }); }
@@ -119,7 +119,7 @@ const server = http.createServer(async (req, res) => {
       if (!/^media\/[a-f0-9]{64}$/.test(relative)) { res.writeHead(404).end(); return; }
       response = await schemes.get('dance-asset')(new Request('dance-asset://media/' + relative.slice(6), { headers: req.headers.range ? { range: req.headers.range } : {} }));
     } else {
-      const allowed = /^(index\.html|controls\.html|style\.css|controls\.css|renderer\.js|controls\.js|player\.js|smart-audio\.js|rhythm-drive\.js|beat-clock\.js|gpu-presenter\.js|beat-worklet\.js|desktop-bridge\.js|assets\/[a-zA-Z0-9_./-]+)$/;
+      const allowed = /^(index\.html|controls\.html|style\.css|controls\.css|renderer\.js|controls\.js|player\.js|smart-audio\.js|rhythm-drive\.js|beat-motion\.js|beat-clock\.js|gpu-presenter\.js|beat-worklet\.js|desktop-bridge\.js|assets\/[a-zA-Z0-9_./-]+)$/;
       if (!allowed.test(relative) || relative.split('/').includes('..')) { res.writeHead(404).end(); return; }
       const file = path.join(__dirname, relative); let data = await fsp.readFile(file);
       if (relative.endsWith('.html')) data = Buffer.from(data.toString().replace("media-src dance-asset:", "media-src 'self' dance-asset:").replace('connect-src dance-asset:', "connect-src 'self' dance-asset:").replace('</head>', '<script src="desktop-bridge.js"></script></head>'));

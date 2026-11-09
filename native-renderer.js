@@ -6,7 +6,7 @@ const path = require('node:path');
 class NativeRenderer extends EventEmitter {
   constructor({ executable, ffmpeg, toPixels, toDips }) {
     super(); Object.assign(this, { executable, ffmpeg, toPixels, toDips });
-    this.windows = new Map(); this.child = null; this.starting = null; this.protected = [];
+    this.windows = new Map(); this.child = null; this.starting = null; this.protected = []; this.snapEnabled = true;
   }
   start() {
     clearTimeout(this.idleTimer);
@@ -19,7 +19,7 @@ class NativeRenderer extends EventEmitter {
       child.stdin.on('error', () => {});
       readline.createInterface({ input: child.stdout }).on('line', line => {
         let message; try { message = JSON.parse(line); } catch { return; }
-        if (message.type === 'host-ready') { clearTimeout(timeout); resolve(); this.send({ op: 'protect', handles: this.protected }); }
+        if (message.type === 'host-ready') { clearTimeout(timeout); this.send({ op: 'snap-settings', enabled: this.snapEnabled }); resolve(); this.send({ op: 'protect', handles: this.protected }); }
         if (message.type === 'fatal') { clearTimeout(timeout); reject(new Error(message.message)); this.emit('failure', message.message); }
         const window = this.windows.get(message.id);
         if (window) window.receive(message);
@@ -73,7 +73,8 @@ class NativeDancer extends EventEmitter {
   }
   receive(message) {
     if (message.type === 'ready') { clearTimeout(this.readyTimer); this.hwnd = message.hwnd; this.backend = message.backend; this.originalSize = Math.max(message.originalWidth || message.width, message.originalHeight || message.height); this.nativeFPS = message.fps; this.nativeFrameCount = message.frameCount; this.resolveReady?.(message); }
-    else if (message.type === 'bounds') { this.bounds = this.host.toDips(message); this.emit('move'); this.emit('moved', message.final === true); }
+    else if (message.type === 'bounds') { this.bounds = this.host.toDips(message); this.targetSize = this.bounds.width; this.emit('move'); this.emit('moved', message.final === true); }
+    else if (message.type === 'aligned') this.emit('aligned', message);
     else if (message.type === 'menu') this.emit('menu');
     else if (message.type === 'stats' || message.type === 'capture') this.emit(message.type, message);
     else if (message.type === 'closed') this.finish();
@@ -84,6 +85,13 @@ class NativeDancer extends EventEmitter {
   isDestroyed() { return this.destroyed; }
   isVisible() { return this.visible && !this.destroyed; }
   getBounds() { return { ...this.bounds }; }
+  align(target, mode) {
+    return new Promise((resolve, reject) => {
+      const done = message => { clearTimeout(timer); message.error ? reject(new Error(message.error)) : resolve(); };
+      const timer = setTimeout(() => { this.removeListener('aligned', done); reject(new Error('Alignment timed out. Try again.')); }, 5000);
+      this.once('aligned', done); this.host.send({ op: 'align', id: this.id, target, mode });
+    });
+  }
   getSize() { return [this.bounds.width, this.bounds.height]; }
   getPosition() { return [this.bounds.x, this.bounds.y]; }
   setBounds(bounds) { this.bounds = { ...bounds }; this.host.send({ op: 'bounds', id: this.id, ...this.host.toPixels(bounds) }); this.emit('resize'); }

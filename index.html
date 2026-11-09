@@ -13,7 +13,17 @@
   <path d="M10.325 4.317c.426 -1.756 2.924 -1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543 -.94 3.31 .826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756 .426 1.756 2.924 0 3.35a1.724 1.724 0 0 0 -1.066 2.573c.94 1.543 -.826 3.31 -2.37 2.37a1.724 1.724 0 0 0 -2.572 1.065c-.426 1.756 -2.924 1.756 -3.35 0a1.724 1.724 0 0 0 -2.573 -1.066c-1.543 .94 -3.31 -.826 -2.37 -2.37a1.724 1.724 0 0 0 -1.065 -2.572c-1.756 -.426 -1.756 -2.924 0 -3.35a1.724 1.724 0 0 0 1.066 -2.573c-.94 -1.543 .826 -3.31 2.37 -2.37c1 .608 2.296 .07 2.572 -1.065" />
   <path d="M9 12a3 3 0 1 0 6 0a3 3 0 0 0 -6 0" />
 </svg>
-</summary><section class="settings-menu" aria-label="Desktop settings"><label class="startup-setting"><span><strong>Run on startup</strong><small>Start quietly in the tray</small></span><span class="switch"><input id="startup" type="checkbox" role="switch" aria-label="Run Dance Deck on Windows startup"><span class="switch-track" aria-hidden="true"></span></span></label><label class="startup-setting"><span><strong>Beat Sync</strong><small id="beatStatus">Match movement to system audio</small></span><span class="switch"><input id="beatSync" type="checkbox" role="switch" aria-label="Beat Sync beat synchronization"><span class="switch-track" aria-hidden="true"></span></span></label><button id="unlock">UNLOCK ALL</button><button id="clear">CLEAR ALL</button></section></details></nav>
+</summary><section class="settings-menu" aria-label="Desktop settings"><label class="startup-setting"><span><strong>Run on startup</strong><small>Start quietly in the tray</small></span><span class="switch"><input id="startup" type="checkbox" role="switch" aria-label="Run Dance Deck on Windows startup"><span class="switch-track" aria-hidden="true"></span></span></label><label class="startup-setting"><span><strong>Beat Sync</strong><small id="beatStatus">Match movement to system audio</small></span><span class="switch"><input id="beatSync" type="checkbox" role="switch" aria-label="Beat Sync beat synchronization"><span class="switch-track" aria-hidden="true"></span></span></label><div class="beat-motion-controls" aria-label="Beat speed curves">
+<label for="beatCurve">SPEED CURVE</label>
+<select id="beatCurve"><option value="auto">Auto - follows the music</option><option value="hero">Hero - smooth rise &amp; fall</option><option value="bullet">Bullet - burst &amp; slow motion</option><option value="jump">Jump Cut - hit &amp; hold</option></select>
+
+<small id="beatCurveDescription"></small>
+<label for="beatIntensity">INTENSITY <output id="beatIntensityValue" for="beatIntensity">85%</output></label>
+<input id="beatIntensity" type="range" min="0" max="100" value="85">
+<label for="beatOffset">TIMING <output id="beatOffsetValue" for="beatOffset">0 ms</output></label>
+<input id="beatOffset" type="range" min="-250" max="250" step="10" value="0" aria-describedby="beatOffsetHelp">
+<small id="beatOffsetHelp">If hits feel late, move right. If early, move left.</small>
+</div><button id="unlock">UNLOCK ALL</button><button id="clear">CLEAR ALL</button></section></details></nav>
 <section class="toolbar"><input id="search" placeholder="Search characters by name…" aria-label="Search characters by name"><select id="sort" aria-label="Workshop order" hidden><option value="recent">Newest</option><option value="popular">Popular · all time</option></select><button id="find" hidden><svg class="button-icon" aria-hidden="true"
   xmlns="http://www.w3.org/2000/svg"
   width="24"
@@ -30,7 +40,7 @@
 </svg>
 <span>SEARCH</span></button></section>
 <div id="notice" role="status" aria-live="polite"></div><section id="grid" class="grid"></section><div id="pager" hidden><button id="previous"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg><span>PREVIOUS</span></button><span id="pageLabel"></span><button id="next"><span>NEXT</span><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg></button></div>
-</main><dialog id="renameDialog"><form id="renameForm"><h2>RENAME ANIMATION</h2><label for="renameValue">Name</label><input id="renameValue" type="text" maxlength="120" required autocomplete="off"><div id="renameError" role="status"></div><div class="rename-actions"><button id="renameCancel" type="button">CANCEL</button><button id="renameSave" type="submit">SAVE NAME</button></div></form></dialog><script src="beat-clock.js"></script><script src="gpu-presenter.js"></script><script src="player.js"></script><script src="renderer.js"></script><script src="rhythm-drive.js"></script><script src="smart-audio.js"></script></body></html>
+</main><dialog id="renameDialog"><form id="renameForm"><h2>RENAME ANIMATION</h2><label for="renameValue">Name</label><input id="renameValue" type="text" maxlength="120" required autocomplete="off"><div id="renameError" role="status"></div><div class="rename-actions"><button id="renameCancel" type="button">CANCEL</button><button id="renameSave" type="submit">SAVE NAME</button></div></form></dialog><script src="beat-motion.js"></script><script src="beat-clock.js"></script><script src="gpu-presenter.js"></script><script src="player.js"></script><script src="renderer.js"></script><script src="rhythm-drive.js"></script><script src="smart-audio.js"></script></body></html>
 
 
 
