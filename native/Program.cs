@@ -259,7 +259,8 @@ sealed class Dancer : IDisposable
         Win.GetCursorPos(out var cursor); UpdateInterest(cursor.x, cursor.y);
         Win.SetWindowPos(Hwnd, Win.Topmost, 0, 0, 0, 0, 0x13); Host.RaiseProtected();
     }
-    double IndependentRate => beat.Enabled ? beat.Rate(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) : TargetFPS > 0 ? Math.Clamp(TargetFPS / Decode.FPS, .1, 16) : 1;
+    double IndependentRate => (TargetFPS > 0 ? Math.Clamp(TargetFPS / Decode.FPS, .1, 16) : 1)
+        * beat.Rate(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
     public double ClockPosition => Shared ? Host.GroupClock.Position : ownClock.Position;
     public double EffectiveRate => Shared ? Host.GroupClock.Rate / Math.Max(1, Decode.FPS) : ownClock.Rate;
     public int WaitMilliseconds(double now) {

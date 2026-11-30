@@ -51,8 +51,15 @@ let refresh;
   }
   beat.intensity = 0; send(); await delay(80); assert.equal((await stats(actors[2])).rate, 1);
   beat.intensity = 1; beat.rhythmActive = false; beat.drive = .2; send(); await delay(80); assert.equal((await stats(actors[2])).rate, .9);
-  clearInterval(refresh); await delay(850); assert.equal((await stats(actors[2])).rate, 1);
-  beat.enabled = false; send(); await delay(80); assert.equal((await stats(actors[2])).rate, 1);
+  const independent = actors[2];
+  independent.webContents.send('fps', independent.nativeFPS / 2);
+  await delay(80); assert.equal((await stats(independent)).rate, .45);
+  independent.webContents.send('fps', independent.nativeFPS * 2);
+  await delay(80); assert.equal((await stats(independent)).rate, 1.8);
+  clearInterval(refresh); await delay(850); assert.equal((await stats(independent)).rate, 2);
+  beat.enabled = false; send(); await delay(80); assert.equal((await stats(independent)).rate, 2);
+  independent.webContents.send('fps', 0);
+  await delay(80); assert.equal((await stats(independent)).rate, 1);
   console.log(JSON.stringify({ curves: report, sharedTransportAligned: true, silenceAndDisable: true }));
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
   clearInterval(refresh); await host.close(); fs.rmSync(temporary, { recursive: true, force: true });

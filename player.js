@@ -83,7 +83,8 @@ class AnimationPlayer {
       let smartPosition;
       if (smart) {
         this.beatClock ||= new BeatPlaybackClock();
-        const clock = this.beatClock.update(now, (this.nativeFrameDuration || 33.333) * this.frames, this.beatState, this.index / this.frames);
+        const frameDuration = this.fps > 0 ? 1000 / this.fps : this.nativeFrameDuration || 33.333;
+        const clock = this.beatClock.update(now, frameDuration * this.frames, this.beatState, this.index / this.frames);
         this.smartBeats = clock.beats; smartPosition = clock.position;
       }
       const shared = !this.beatState?.enabled && this.timelineEpoch !== null && this.fps > 0;
@@ -95,7 +96,7 @@ class AnimationPlayer {
         if (!this.active || this.disposed || generation !== this.generation) return;
         this.draw(frame);
         this.lastFrameIndex = frameIndex;
-        const interval = smart ? 1000 / 60 : this.beatState?.enabled ? frame.duration : this.fps ? 1000 / this.fps : frame.duration;
+        const interval = smart ? 1000 / 60 : this.fps ? 1000 / this.fps : frame.duration;
         this.deadline = Math.max(this.deadline + interval, performance.now() - interval);
         this.index = (frameIndex + 1) % this.frames;
       }).catch(() => { this.active = false; }).finally(() => { this.inFlight = false; this.schedule(); });
@@ -158,9 +159,10 @@ class VideoAnimationPlayer {
       if (now >= this.deadline && this.video.readyState >= 2) {
         if (this.beatState?.enabled && (this.beatState.bpm || this.beatState.rhythmActive) && Number.isFinite(this.video.duration) && this.video.duration > 0) {
           this.beatClock ||= new BeatPlaybackClock();
-          const clock = this.beatClock.update(now, this.video.duration * 1000, this.beatState, this.video.currentTime / this.video.duration);
+          const loopDuration = this.video.duration * 1000 / this.normalRate();
+          const clock = this.beatClock.update(now, loopDuration, this.beatState, this.video.currentTime / this.video.duration);
           this.smartBeats = clock.beats;
-          this.video.playbackRate = Math.max(.15, Math.min(3.5, clock.rate * this.video.duration));
+          this.video.playbackRate = Math.max(.1, Math.min(16, clock.rate * this.video.duration));
         } else if (!this.beatState?.enabled && this.timelineEpoch !== null && Number.isFinite(this.video.duration) && this.video.duration > 0) {
           const desired = Math.max(0, Date.now() - this.timelineEpoch) / 1000 * this.normalRate() % this.video.duration;
           const delta = Math.abs(this.video.currentTime - desired);
@@ -185,7 +187,7 @@ class VideoAnimationPlayer {
     if (wasActive) await this.start();
   }
   normalRate() { return this.baseFPS && this.fps ? Math.max(.1, Math.min(16, this.fps / this.baseFPS)) : 1; }
-  setFPS(fps) { this.fps = fps; if (!this.beatState?.enabled) this.video.playbackRate = this.normalRate(); this.deadline = performance.now(); }
+  setFPS(fps) { this.fps = fps; if (!(this.beatState?.enabled && (this.beatState.bpm || this.beatState.rhythmActive))) this.video.playbackRate = this.normalRate(); this.deadline = performance.now(); }
   setBeat(state) { this.beatState = state; if (!state.enabled || (!state.bpm && !state.rhythmActive)) { this.video.playbackRate = this.normalRate(); this.smartBeats = null; this.beatClock = null; } this.schedule(); }
   setTimeline(epoch) { this.alignTimeline = epoch !== this.timelineEpoch; this.timelineEpoch = epoch; if (epoch === null) this.video.playbackRate = this.normalRate(); this.schedule(); }
   pause() { this.active = false; cancelAnimationFrame(this.raf); this.raf = null; if (this.frameCallback != null) this.video.cancelVideoFrameCallback(this.frameCallback); this.frameCallback = null; this.video.pause(); }

@@ -4,6 +4,30 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 
+test('preview colors keep the dominant hue and shade it with the dark secondary color', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer.js'), 'utf8');
+  const context = vm.createContext({ pixels: new Uint8ClampedArray([
+    200, 32, 100, 255, 220, 48, 108, 255,
+    16, 16, 16, 255, 16, 16, 16, 255, 16, 16, 16, 255,
+    0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0,
+  ]) });
+  vm.runInContext(source.slice(source.indexOf('function previewColors'), source.indexOf('function stylePreview')), context);
+  assert.deepEqual(Array.from(vm.runInContext('previewColors(pixels)', context)), ['rgb(213, 22, 94)', 'rgb(187, 21, 84)']);
+  assert.equal(vm.runInContext('previewColors(pixels.subarray(20)).length', context), 0);
+});
+
+test('preview zoom lifts padded artwork and preserves artwork near an edge', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer.js'), 'utf8');
+  const pixels = new Uint8ClampedArray(10 * 10 * 4);
+  const context = vm.createContext({ pixels });
+  vm.runInContext(source.slice(source.indexOf('function previewScale'), source.indexOf('function stylePreview')), context);
+  assert.equal(vm.runInContext('previewScale(pixels, 10, 10)', context), 1);
+  pixels[(4 * 10 + 5) * 4 + 3] = 255;
+  assert.equal(vm.runInContext('previewScale(pixels, 10, 10)', context), 1.4);
+  pixels[(4 * 10 + 9) * 4 + 3] = 255;
+  assert.equal(vm.runInContext('previewScale(pixels, 10, 10)', context), 1);
+});
+
 test('visible library cards animate automatically without hover and stop in the background', async () => {
   let created = 0, destroyed = 0, rendered = 0;
   const source = fs.readFileSync(path.join(__dirname, '../renderer.js'), 'utf8');

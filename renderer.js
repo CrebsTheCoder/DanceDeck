@@ -42,6 +42,61 @@ function beginWorkshop() {
 }
 function notice(text) { $('notice').textContent = text; }
 async function run(fn) { try { await fn(); } catch (error) { notice(error.message || 'Please try again.'); } }
+function previewColors(pixels) {
+  const buckets = new Map();
+  for (let i = 0; i < pixels.length; i += 4) {
+    const [r, g, b, alpha] = pixels.subarray(i, i + 4);
+    if (alpha < 128) continue;
+    const key = (r >> 5) * 64 + (g >> 5) * 8 + (b >> 5);
+    if (!buckets.has(key)) buckets.set(key, { weight: 0, sum: [0, 0, 0] });
+    const bucket = buckets.get(key);
+    bucket.weight += alpha;
+    bucket.sum[0] += r * alpha;
+    bucket.sum[1] += g * alpha;
+    bucket.sum[2] += b * alpha;
+  }
+  const colors = [...buckets.values()].sort((a, b) => b.weight - a.weight)
+    .map(({ sum, weight }) => ({ rgb: sum.map(channel => channel / weight), weight }));
+  if (!colors.length) return [];
+  const primary = (colors.find(({ rgb, weight }) =>
+    weight >= colors[0].weight * .25 && Math.max(...rgb) - Math.min(...rgb) >= 36
+  ) || colors[0]).rgb;
+  const secondary = colors.find(({ rgb }) =>
+    Math.hypot(...rgb.map((channel, index) => channel - primary[index])) >= 60
+  )?.rgb || (Math.max(...primary) < 100 ? [180, 180, 180] : [0, 0, 0]);
+  const average = primary.reduce((sum, channel) => sum + channel, 0) / 3;
+  const base = primary.map(channel => Math.max(0, Math.min(255, channel + (channel - average) * .22)));
+  const shade = amount => `rgb(${base.map((channel, index) => Math.round(channel * (1 - amount) + secondary[index] * amount)).join(', ')})`;
+  return [shade(.08), shade(.20)];
+}
+function previewScale(pixels, width, height) {
+  let horizontal = 0, vertical = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (pixels[(y * width + x) * 4 + 3] < 32) continue;
+      horizontal = Math.max(horizontal, Math.abs(x + .5 - width / 2) + .5);
+      vertical = Math.max(vertical, Math.abs(y + .5 - height / 2) + .5);
+    }
+  }
+  const extent = Math.max(2 * horizontal / width, 2 * vertical / height);
+  return extent ? Math.min(1.4, Math.max(1, .85 / extent)) : 1;
+}
+function stylePreview(host, img) {
+  const canvas = document.createElement('canvas');
+  const scale = Math.min(1, 32 / Math.max(img.naturalWidth, img.naturalHeight));
+  canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+  const context = canvas.getContext('2d');
+  if (!context) return;
+  context.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+  const [primary, secondary] = previewColors(data);
+  if (primary) {
+    host.style.setProperty('--preview-primary', primary);
+    host.style.setProperty('--preview-secondary', secondary);
+  }
+  host.style.setProperty('--preview-scale', previewScale(data, canvas.width, canvas.height));
+}
 // Animate every visible card; offscreen players are disposed by the observer.
 function stopPreview(record) {
   clearTimeout(record.hoverTimer); record.generation = (record.generation || 0) + 1;
@@ -86,8 +141,14 @@ const observer = new IntersectionObserver(entries => {
     if (record.visible && !record.poster && !record.pending) {
       record.pending = true;
       window.dance.poster(record.item.id).then(url => {
-        if (!url || players.get(entry.target) !== record || libraryHidden) return;
-        const img = new Image(); img.src = url; img.alt = record.item.name; record.poster = img;
+        if (!url || players.get(entry.target) !== record || libraryHidden || !record.visible) return;
+        const img = new Image(); img.alt = record.item.name; record.poster = img;
+        if (!record.previewStyled) img.onload = () => {
+          if (record.poster !== img || players.get(entry.target) !== record) return;
+          stylePreview(entry.target, img);
+          record.previewStyled = true;
+        };
+        img.src = url;
         img.hidden = !!record.player && !record.player.error; entry.target.prepend(img);
       }).catch(error => { entry.target.title = error.message; }).finally(() => record.pending = false);
     } else if (!record.visible) { stopPreview(record); record.poster?.remove(); record.poster = null; }
