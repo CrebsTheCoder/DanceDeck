@@ -189,7 +189,11 @@ When Beat Sync is off, a hidden library releases its WebView after about ten sec
 | Still images | `.png`, still `.webp` |
 | Muted looping video | `.mp4`, `.m4v`, `.webm` |
 
-Files keep their supplied backgrounds: Dance Deck does not remove opaque backgrounds. Transparent source files are needed for a cutout appearance. Desktop playback uses FFmpeg and the native renderer; library previews use prepared media in WebView2. Codec availability can vary with the source file.
+Playback uses the background in the supplied file. To make a cutout from an opaque video, open **Tools → AI video background remover**. Choose **General (BiRefNet Lite)**, **Detailed (BEN2)**, or **Anime (IS-Net)**, click **Download & Set Up** for that model, then choose a video. Anime is trained on illustrated characters. General can retain props that Anime drops. Enable **Remove moving diagonal stripes** for diagonal stripes. The guide replaces detected stripe pixels with solid gray in the AI input and refreshes the mask on each guided frame. The export uses the original foreground colors. BEN2 with the stripe guide can retain more detail in crowded animation, with longer processing times. **Quality** updates the mask more often. **Fast** keeps the source frame rate and reuses masks across more frames, which can soften or misalign fast-moving edges. The tool uses your GPU (with a CPU fallback), shows the latest processed frame and an estimated time left, and saves a transparent WebM, a transparent APNG, or an MP4 with a replacement background in Downloads. WebM transparency needs a player that supports it (Chrome, Edge, Dance Deck); other players show the cut-out on black. APNG stores every frame as a full image, so a 1080p clip can run to hundreds of megabytes — use WebM unless you need an image format.
+
+In **Tools → Video downloader**, paste a YouTube or public Instagram video link and choose **Download MP4**. Dance Deck sets up yt-dlp on the first download and uses the bundled FFmpeg to save the video in Downloads.
+
+Desktop playback uses FFmpeg and the native renderer. Library previews use prepared media in WebView2. Codec availability can vary with the source file.
 
 ## Saved data and privacy
 
@@ -264,7 +268,10 @@ For bugs, [open an issue](https://github.com/CrebsTheCoder/DanceDeck/issues) wit
 - **Character artists and Workshop creators** — all showcased artwork remains the property of its respective creators. Downloading a pack does not grant redistribution rights.
 - **Valve / Steam** — Workshop listings, metadata, and Steam client download APIs.
 - **AnimaEngine** — the Workshop ecosystem used by the optional Steam integration.
-- **SDL 3, FFmpeg, Node.js, Microsoft WebView2, and NAudio** — the desktop, rendering, decoding, and audio components. Included notices are in [`assets/licenses`](assets/licenses).
+- **SDL 3, FFmpeg, Node.js, Microsoft WebView2, NAudio, ONNX Runtime, and DirectML** — the desktop, rendering, decoding, audio, and AI components. Included notices are in [`assets/licenses`](assets/licenses).
+- **BEN2** — PramaLLC's [image background removal model](https://huggingface.co/PramaLLC/BEN2), [MIT](assets/licenses/BEN2-LICENSE.txt).
+- **IS-Net Anime** — SkyTNT's [anime segmentation model](https://huggingface.co/skytnt/anime-seg), [Apache 2.0](assets/licenses/IS-Net-Anime-LICENSE.txt).
+- **BiRefNet Lite** — the AI background-removal model; [included license](assets/licenses/BiRefNet-Lite-LICENSE.txt).
 - **realtime-bpm-analyzer** — tempo analysis; [included Apache-2.0 license](assets/bpm/LICENSE.txt).
 - **Tabler Icons** — interface icons; [included license](assets/tabler-icons-LICENSE.txt).
 

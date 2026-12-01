@@ -13,7 +13,7 @@ let next = 0, origin, readyResolve, initialized = false;
 let desktop = { cursor: { x: 0, y: 0 }, displays: [{ bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1040 } }] };
 const ready = new Promise(resolve => readyResolve = resolve);
 function send(value) { process.stdout.write(JSON.stringify(value) + '\n'); }
-function request(op, data = {}) { const id = ++next; return new Promise((resolve, reject) => { const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Windows operation timed out: ${op}`)); }, 30000); pending.set(id, { resolve, reject, timer }); send({ type: 'host', id, op, ...data }); }); }
+function request(op, data = {}, timeout = 30000) { const id = ++next; return new Promise((resolve, reject) => { const timer = timeout ? setTimeout(() => { pending.delete(id); reject(new Error(`Windows operation timed out: ${op}`)); }, timeout) : null; pending.set(id, { resolve, reject, timer }); send({ type: 'host', id, op, ...data }); }); }
 function command(op, data = {}) { send({ type: 'host', op, ...data }); }
 function rewrite(value) {
   if (typeof value === 'string') return value.replace(/^dance-asset:\/\/media\//, origin + 'media/');
@@ -42,7 +42,7 @@ readline.createInterface({ input: process.stdin }).on('line', async line => {
       const w = windows.get(m.window); if (!w || w.destroyed) return;
       const event = { sender: w.webContents };
       // No legacy dancer IPC can originate in a library or controls WebView.
-      const allowed = w.page === 'controls.html' ? new Set(['controls-get', 'controls-action']) : new Set(['media-source','media-poster','library','startup-get','startup-set','beat-arm','beat-update','beat-settings-get','beat-settings-set','beat-enabled-get','beat-enabled-set','library-configure','library-delete','library-rename','library-modal','add-folder','spawn','stage','workshop-search','workshop-item','download-item']);
+      const allowed = w.page === 'controls.html' ? new Set(['controls-get', 'controls-action']) : new Set(['media-source','media-poster','media-tool','library','startup-get','startup-set','beat-arm','beat-update','beat-settings-get','beat-settings-set','beat-enabled-get','beat-enabled-set','library-configure','library-delete','library-rename','library-modal','add-folder','spawn','stage','workshop-search','workshop-item','download-item']);
       if (!allowed.has(m.channel)) throw new Error('This window cannot perform that action.');
       try {
         if (m.invoke) { const fn = handlers.get(m.channel); if (!fn) throw new Error('Unknown action.'); const value = await fn(event, ...(m.args || [])); send({ type: 'result', window: w.id, id: m.id, value: rewrite(value) }); }
@@ -79,6 +79,7 @@ Object.assign(app, {
   isPackaged: true, isReady: () => initialized, whenReady: () => ready.then(() => listening),
   getPath(name) { return { userData: process.env.DANCEDECK_DATA || path.join(process.env.APPDATA, 'Dance Deck'), appData: process.env.APPDATA, temp: require('node:os').tmpdir() }[name]; },
   setPath() {}, commandLine: { appendSwitch() {} }, requestSingleInstanceLock: () => true, setAppUserModelId() {},
+  setMediaToolActive: value => command('media-tool-active', { value }),
   setLoginItemSettings: options => {
     // Keep the synchronous Electron contract, using the existing Windows registry executable.
     const { execFileSync } = require('node:child_process');
@@ -119,7 +120,7 @@ const server = http.createServer(async (req, res) => {
       if (!/^media\/[a-f0-9]{64}$/.test(relative)) { res.writeHead(404).end(); return; }
       response = await schemes.get('dance-asset')(new Request('dance-asset://media/' + relative.slice(6), { headers: req.headers.range ? { range: req.headers.range } : {} }));
     } else {
-      const allowed = /^(index\.html|controls\.html|style\.css|controls\.css|renderer\.js|controls\.js|player\.js|smart-audio\.js|rhythm-drive\.js|beat-motion\.js|beat-clock\.js|gpu-presenter\.js|beat-worklet\.js|desktop-bridge\.js|assets\/[a-zA-Z0-9_./-]+)$/;
+      const allowed = /^(index\.html|controls\.html|style\.css|controls\.css|renderer\.js|tools-panel\.js|controls\.js|player\.js|smart-audio\.js|rhythm-drive\.js|beat-motion\.js|beat-clock\.js|gpu-presenter\.js|beat-worklet\.js|desktop-bridge\.js|assets\/[a-zA-Z0-9_./-]+)$/;
       if (!allowed.test(relative) || relative.split('/').includes('..')) { res.writeHead(404).end(); return; }
       const file = path.join(__dirname, relative); let data = await fsp.readFile(file);
       if (relative.endsWith('.html')) data = Buffer.from(data.toString().replace("media-src dance-asset:", "media-src 'self' dance-asset:").replace('connect-src dance-asset:', "connect-src 'self' dance-asset:").replace('</head>', '<script src="desktop-bridge.js"></script></head>'));
@@ -130,4 +131,13 @@ const server = http.createServer(async (req, res) => {
   } catch { if (!res.headersSent) res.writeHead(404); res.end(); }
 });
 const listening = new Promise(resolve => server.listen(0, '127.0.0.1', () => { origin = `http://127.0.0.1:${server.address().port}/${token}/`; resolve(); }));
-module.exports = { app, BrowserWindow, ipcMain, screen, Tray, Menu: { buildFromTemplate: v => v }, protocol: { registerSchemesAsPrivileged() {}, handle: (name, fn) => schemes.set(name, fn) }, net: { fetch: localFetch }, dialog: { showOpenDialog: w => request('folder', { window: w.id }) }, shell: { trashItem: file => request('trash', { file }) }, desktopCapturer: {} };
+const dialog = {
+  showOpenDialog: w => request('folder', { window: w.id }),
+  showToolFile: (w, kind) => request('tool-file', { window: w.id, kind }, 0),
+};
+const shell = {
+  trashItem: file => request('trash', { file }),
+  downloadsPath: () => request('downloads-path'),
+  openDownloads: () => request('open-downloads'),
+};
+module.exports = { app, BrowserWindow, ipcMain, screen, Tray, Menu: { buildFromTemplate: v => v }, protocol: { registerSchemesAsPrivileged() {}, handle: (name, fn) => schemes.set(name, fn) }, net: { fetch: localFetch }, dialog, shell, desktopCapturer: {} };

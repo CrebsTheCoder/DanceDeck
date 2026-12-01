@@ -31,7 +31,7 @@ internal sealed class DesktopApp : ApplicationContext
     readonly TaskCompletionSource backendExited = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal readonly Task<CoreWebView2Environment> Environment;
     readonly nint job; bool exiting, finished; WasapiLoopbackCapture? capture; int audioWindow;
-    internal bool BeatActive; internal bool Testing => args.Contains("--self-test");
+    internal bool BeatActive, MediaToolActive; internal bool Testing => args.Contains("--self-test");
     public DesktopApp(string[] args, EventWaitHandle wake, EventWaitHandle shutdown)
     {
         this.args = args; dispatcher.CreateControl(); job = Native.CreateKillJob();
@@ -82,7 +82,26 @@ internal sealed class DesktopApp : ApplicationContext
                 case "topmost": if (w != null) w.TopMost = m.GetProperty("value").GetBoolean(); break;
                 case "raise": if (w?.Visible == true) Native.SetWindowPos(w.Handle, w.TopMost ? new nint(-1) : nint.Zero, 0, 0, 0, 0, 0x0013); break;
                 case "beat-active": BeatActive = m.GetProperty("value").GetBoolean(); break;
+                case "media-tool-active": MediaToolActive = m.GetProperty("value").GetBoolean(); break;
                 case "folder": using (var picker = new FolderBrowserDialog { Description = "Add a character folder", UseDescriptionForTitle = true }) { bool ok = picker.ShowDialog(w) == DialogResult.OK; result = new { canceled = !ok, filePaths = ok ? new[] { picker.SelectedPath } : Array.Empty<string>() }; } break;
+                case "tool-file":
+                    const string videos = "Videos|*.mp4;*.m4v;*.mov;*.webm;*.mkv;*.avi";
+                    string filter = m.GetProperty("kind").GetString() switch {
+                        "source" or "video" => videos,
+                        "image" => "Images|*.png;*.jpg;*.jpeg;*.webp;*.bmp",
+                        _ => throw new ArgumentException("Unknown media type.")
+                    };
+                    using (var picker = new OpenFileDialog { Filter = filter, CheckFileExists = true, InitialDirectory = Native.DownloadsPath() })
+                        result = picker.ShowDialog(w) == DialogResult.OK ? picker.FileName : null;
+                    break;
+                case "downloads-path":
+                case "open-downloads":
+                    string downloads = Native.DownloadsPath();
+                    Directory.CreateDirectory(downloads);
+                    if (m.GetProperty("op").GetString() == "open-downloads")
+                        Process.Start(new ProcessStartInfo(downloads) { UseShellExecute = true });
+                    result = downloads;
+                    break;
                 case "trash": FileSystem.DeleteFile(m.GetProperty("file").GetString()!, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin, UICancelOption.ThrowException); break;
                 case "tray": var menu = new ContextMenuStrip(); int index = 0; foreach (var item in m.GetProperty("items").EnumerateArray()) { int current = index++; if (item.TryGetProperty("type", out var it) && it.GetString() == "separator") menu.Items.Add(new ToolStripSeparator()); else menu.Items.Add(item.GetProperty("label").GetString(), null, (_, _) => Send(new { type = "tray", index = current })); } tray.ContextMenuStrip?.Dispose(); tray.ContextMenuStrip = menu; break;
                 case "exit": Finish(); break;
@@ -122,6 +141,33 @@ internal sealed class DesktopApp : ApplicationContext
     internal async void Quit() { if (exiting) return; exiting = true; StopAudio(); desktopTimer.Stop(); Send(new { type = "quit" }); await Task.WhenAny(backendExited.Task, Task.Delay(5000)); Finish(); }
     void Finish() { if (finished) return; finished = true; exiting = true; StopAudio(); desktopTimer.Stop(); foreach (var w in windows.Values.ToArray()) { w.AllowClose = true; w.Close(); } tray.Visible = false; tray.Dispose(); if (!backend.HasExited) backend.Kill(true); Native.CloseHandle(job); ExitThread(); }
     async Task<string> Poll(AppWindow w, string expression, DateTime deadline) { string value = "null"; while (value == "null") { if (DateTime.UtcNow > deadline) throw new Exception("Integration timed out: " + expression); await Task.Delay(100); value = await w.View!.CoreWebView2.ExecuteScriptAsync(expression); } return value; }
+    async Task<string> TestMediaTools(AppWindow main, DateTime deadline)
+    {
+        await main.View!.CoreWebView2.ExecuteScriptAsync("""
+            window.__mediaTools=null;(async()=>{try{
+              document.getElementById('toolsTab').click();
+              const status=await dance.mediaTool('status');
+              if(status.modelReady||status.downloaderReady)throw Error('Fresh Tools profile already contains optional downloads');
+              if(document.getElementById('toolsPane').hidden||!document.getElementById('libraryPane').hidden)throw Error('Tools tab did not open');
+              document.getElementById('videoLink').value='https://example.com/video.mp4';
+              document.getElementById('videoDownloadForm').requestSubmit();
+              const statusMessage=document.getElementById('downloadStatus');
+              const end=Date.now()+5000;
+              while(!statusMessage.classList.contains('tool-error')&&Date.now()<end)await new Promise(r=>setTimeout(r,50));
+              if(!statusMessage.textContent.startsWith('Paste a link'))throw Error('Invalid link feedback was not shown: '+statusMessage.textContent);
+              document.getElementById('videoLink').value='';
+              statusMessage.textContent='';
+              window.__mediaTools={ok:true};
+            }catch(e){window.__mediaTools={error:e.stack};}})();void 0;
+            """);
+        string result = await Poll(main, "window.__mediaTools", deadline);
+        if (!result.Contains("\"ok\":true")) throw new Exception(result);
+        using (var image = File.Create(Path.Combine(root, "self-test-tools.png")))
+            await main.View.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, image);
+        var libraryReopened = await main.View.CoreWebView2.ExecuteScriptAsync("document.getElementById('localTab').click();document.getElementById('toolsPane').hidden&&!document.getElementById('libraryPane').hidden;");
+        if (libraryReopened != "true") throw new Exception("Library tab did not reopen.");
+        return result;
+    }
     async Task SelfTest()
     {
         try
@@ -130,6 +176,7 @@ internal sealed class DesktopApp : ApplicationContext
             while ((main = windows.Values.FirstOrDefault(w => w.Main && w.View?.CoreWebView2 != null)) == null) { if (DateTime.UtcNow > deadline) throw new Exception("Main window did not load."); await Task.Delay(100); }
             ShowMain(); main.View!.Focus(); await Task.Delay(1500);
             using (var image = File.Create(Path.Combine(root, "self-test.png"))) await main.View.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, image);
+            string mediaTools = await TestMediaTools(main, deadline);
             await main.View!.CoreWebView2.ExecuteScriptAsync("window.__test=null;(async()=>{try{const items=await dance.library();if(!items.length)throw Error('No test fixture');const a=items[0];await dance.spawn(a.id);await dance.spawn(a.id);window.__test={ok:true,item:a.id,count:items.length,bridge:!!chrome.webview};}catch(e){window.__test={error:e.stack};}})();void 0;");
             string library = await Poll(main, "window.__test", deadline); if (!library.Contains("\"ok\":true")) throw new Exception(library);
             await main.View.CoreWebView2.ExecuteScriptAsync("window.__cards=null;(async()=>{const end=Date.now()+15000;while(!document.querySelectorAll('.card').length){if(Date.now()>end){window.__cards={error:document.body.innerText};return;}await new Promise(r=>setTimeout(r,100));}window.__cards={ok:true,count:document.querySelectorAll('.card').length};})();void 0;");
@@ -205,7 +252,7 @@ internal sealed class DesktopApp : ApplicationContext
             main.WindowState = FormWindowState.Minimized; await Task.Delay(12000);
             bool minimizedDisposed = main.View == null; main.WindowState = FormWindowState.Normal; await Task.Delay(2500);
             bool minimizedRecreated = main.View?.CoreWebView2 != null; main.Hide(); await Task.Delay(15000); bool disposed = main.View == null; var hiddenMemory = Native.MemoryTree(); ShowMain(); await Task.Delay(2500); bool recreated = main.View?.CoreWebView2 != null;
-            File.WriteAllText(Path.Combine(root, "self-test.json"), JsonSerializer.Serialize(new { ok = minimizedDisposed && minimizedRecreated && disposed && recreated && audio.Contains("\"ok\":true"), library = JsonSerializer.Deserialize<object>(library), cards = JsonSerializer.Deserialize<object>(cards), preview = JsonSerializer.Deserialize<object>(preview), controls = JsonSerializer.Deserialize<object>(controls), audio = JsonSerializer.Deserialize<object>(audio), minimizedViewDisposed = minimizedDisposed, minimizedViewRecreated = minimizedRecreated, hiddenViewDisposed = disposed, reopened = recreated, visibleMemory, hiddenMemory }));
+            File.WriteAllText(Path.Combine(root, "self-test.json"), JsonSerializer.Serialize(new { ok = minimizedDisposed && minimizedRecreated && disposed && recreated && audio.Contains("\"ok\":true"), library = JsonSerializer.Deserialize<object>(library), cards = JsonSerializer.Deserialize<object>(cards), preview = JsonSerializer.Deserialize<object>(preview), controls = JsonSerializer.Deserialize<object>(controls), audio = JsonSerializer.Deserialize<object>(audio), mediaTools = JsonSerializer.Deserialize<object>(mediaTools), minimizedViewDisposed = minimizedDisposed, minimizedViewRecreated = minimizedRecreated, hiddenViewDisposed = disposed, reopened = recreated, visibleMemory, hiddenMemory }));
         }
         catch (Exception ex) { File.WriteAllText(Path.Combine(root, "self-test.json"), JsonSerializer.Serialize(new { ok = false, error = ex.ToString() })); }
         // Exercise the same graceful shutdown request used by the installer.
@@ -232,7 +279,7 @@ internal sealed class AppWindow : Form
         VisibleChanged += (_, _) => { app.WindowEvent(this, Visible ? "show" : "hide"); UpdateViewState(); };
         Activated += (_, _) => { View?.Focus(); app.WindowEvent(this, "focus"); }; Deactivate += (_, _) => { app.WindowEvent(this, "blur"); if (!Main && !IsDisposed && !Disposing) Close(); };
         Move += (_, _) => { if (IsHandleCreated) app.WindowEvent(this, "move"); }; Resize += (_, _) => { if (IsHandleCreated) app.WindowEvent(this, WindowState == FormWindowState.Minimized ? "minimize" : "restore"); UpdateViewState(); };
-        idle.Tick += (_, _) => { if (!Background || app.BeatActive) return; idle.Stop(); if (View != null) { Controls.Remove(View); View.Dispose(); View = null; } domReady = false; creating = null; events.Clear(); GC.Collect(1, GCCollectionMode.Optimized, false); };
+        idle.Tick += (_, _) => { if (!Background || app.BeatActive || app.MediaToolActive) return; idle.Stop(); if (View != null) { Controls.Remove(View); View.Dispose(); View = null; } domReady = false; creating = null; events.Clear(); GC.Collect(1, GCCollectionMode.Optimized, false); };
     }
     bool Background => !Visible || WindowState == FormWindowState.Minimized;
     async void UpdateViewState() {
@@ -265,6 +312,14 @@ internal sealed class AppWindow : Form
 internal static class Native
 {
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] internal static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+    [DllImport("shell32.dll")] static extern int SHGetKnownFolderPath(in Guid id, uint flags, nint token, out nint path);
+    internal static string DownloadsPath()
+    {
+        var id = new Guid("374DE290-123F-4565-9164-39C4925E467B");
+        int result = SHGetKnownFolderPath(in id, 0x4000, 0, out nint path);
+        try { Marshal.ThrowExceptionForHR(result); return Marshal.PtrToStringUni(path)!; }
+        finally { Marshal.FreeCoTaskMem(path); }
+    }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct ProcessEntry { public uint Size, Usage, Id; public nuint Heap; public uint Module, Threads, Parent; public int Priority; public uint Flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name; }
     [DllImport("kernel32.dll")] static extern nint CreateToolhelp32Snapshot(uint flags, uint id);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(nint snap, ref ProcessEntry entry);

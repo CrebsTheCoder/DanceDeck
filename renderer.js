@@ -241,10 +241,22 @@ async function load(silent = false) {
 }
 function tab(next) {
   if (mode === next) return;
+  clearTimeout(timer);
   libraryRevision++;
   request++; mode = next; items = []; signature = ''; page = 1; $('search').value = '';
+  $('libraryPane').hidden = mode === 'tools';
+  $('toolsPane').hidden = mode !== 'tools';
+  for (const [name, id] of [['local', 'localTab'], ['steam', 'steamTab'], ['tools', 'toolsTab']]) {
+    $(id).classList.toggle('active', mode === name);
+    if (mode === name) $(id).setAttribute('aria-current', 'page');
+    else $(id).removeAttribute('aria-current');
+  }
+  if (mode === 'tools') {
+    cleanup();
+    $('grid').replaceChildren();
+    return;
+  }
   if (mode === 'steam') beginWorkshop();
-  $('localTab').classList.toggle('active', mode === 'local'); $('steamTab').classList.toggle('active', mode === 'steam');
   $('find').hidden = $('sort').hidden = mode === 'local'; notice(''); if (mode === 'local') render();
   run(mode === 'local' ? load : () => searchSteam(1));
 }
@@ -278,6 +290,7 @@ window.dance.onWorkshopUpdated(({ options, result }) => {
 setInterval(() => { if (mode === 'steam' && !document.hidden && !libraryHidden) run(() => searchSteam(page)); }, 60000);
 $('add').onclick = () => run(async () => { await window.dance.addFolder(); if (mode !== 'local') tab('local'); else { signature = ''; await load(); } });
 $('localTab').onclick = () => tab('local'); $('steamTab').onclick = () => tab('steam');
+$('toolsTab').onclick = () => tab('tools');
 $('search').oninput = () => { clearTimeout(timer); if (mode === 'local') render(); else { request++; timer = setTimeout(() => run(() => searchSteam(1)), 450); } };
 $('search').onkeydown = event => { if (event.key === 'Enter' && mode === 'steam') { clearTimeout(timer); run(() => searchSteam(1)); } };
 $('find').onclick = () => { clearTimeout(timer); run(() => searchSteam(1)); };

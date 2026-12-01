@@ -68,7 +68,7 @@ class NativeDancer extends EventEmitter {
     return new Promise((resolve, reject) => {
       this.resolveReady = resolve; this.rejectReady = reject;
       this.readyTimer = setTimeout(() => { this.host.send({ op: 'close', id: this.id }); this.fail(new Error('The animation decoder did not produce a frame.')); }, 20000);
-      this.host.send({ op: 'add', id: this.id, file: this.file, timingFile: this.timingFile, hidden: process.env.DANCEDECK_NATIVE_TEST_HIDDEN === '1', ...this.host.toPixels(this.bounds) });
+      this.host.send({ op: 'add', id: this.id, file: this.file, timingFile: this.timingFile, inputCodec: this.inputCodec, hidden: process.env.DANCEDECK_NATIVE_TEST_HIDDEN === '1', ...this.host.toPixels(this.bounds) });
     });
   }
   receive(message) {

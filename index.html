@@ -1,5 +1,5 @@
 <!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src dance-asset:; img-src 'self' dance-asset: https:; style-src 'self'; script-src 'self'; connect-src dance-asset:"><title>Dance Deck</title><link rel="stylesheet" href="style.css"></head>
-<body><main><nav><button id="localTab" class="active">MY LIBRARY</button><button id="steamTab">WORKSHOP</button><button id="add">ADD FOLDER</button><span class="stage-count">ON SCREEN <b id="count">0</b></span><details id="settings" class="settings"><summary aria-label="Settings" title="Settings"><svg class="settings-icon" aria-hidden="true"
+<body><main><nav><button id="localTab" class="active" aria-current="page">MY LIBRARY</button><button id="steamTab">WORKSHOP</button><button id="toolsTab">TOOLS</button><button id="add">ADD FOLDER</button><span class="stage-count">ON SCREEN <b id="count">0</b></span><details id="settings" class="settings"><summary aria-label="Settings" title="Settings"><svg class="settings-icon" aria-hidden="true"
   xmlns="http://www.w3.org/2000/svg"
   width="24"
   height="24"
@@ -24,7 +24,7 @@
 <input id="beatOffset" type="range" min="-250" max="250" step="10" value="0" aria-describedby="beatOffsetHelp">
 <small id="beatOffsetHelp">If hits feel late, move right. If early, move left.</small>
 </div><button id="unlock">UNLOCK ALL</button><button id="clear">CLEAR ALL</button></section></details></nav>
-<section class="toolbar"><input id="search" placeholder="Search characters by name…" aria-label="Search characters by name"><select id="sort" aria-label="Workshop order" hidden><option value="recent">Newest</option><option value="popular">Popular · all time</option></select><button id="find" hidden><svg class="button-icon" aria-hidden="true"
+<div id="libraryPane"><section class="toolbar"><input id="search" placeholder="Search characters by name…" aria-label="Search characters by name"><select id="sort" aria-label="Workshop order" hidden><option value="recent">Newest</option><option value="popular">Popular · all time</option></select><button id="find" hidden><svg class="button-icon" aria-hidden="true"
   xmlns="http://www.w3.org/2000/svg"
   width="24"
   height="24"
@@ -39,8 +39,82 @@
   <path d="M21 21l-6 -6" />
 </svg>
 <span>SEARCH</span></button></section>
-<div id="notice" role="status" aria-live="polite"></div><section id="grid" class="grid"></section><div id="pager" hidden><button id="previous"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg><span>PREVIOUS</span></button><span id="pageLabel"></span><button id="next"><span>NEXT</span><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg></button></div>
-</main><dialog id="renameDialog"><form id="renameForm"><h2>RENAME ANIMATION</h2><label for="renameValue">Name</label><input id="renameValue" type="text" maxlength="120" required autocomplete="off"><div id="renameError" role="status"></div><div class="rename-actions"><button id="renameCancel" type="button">CANCEL</button><button id="renameSave" type="submit">SAVE NAME</button></div></form></dialog><script src="beat-motion.js"></script><script src="beat-clock.js"></script><script src="gpu-presenter.js"></script><script src="player.js"></script><script src="renderer.js"></script><script src="rhythm-drive.js"></script><script src="smart-audio.js"></script></body></html>
+<div id="notice" role="status" aria-live="polite"></div><section id="grid" class="grid"></section><div id="pager" hidden><button id="previous"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg><span>PREVIOUS</span></button><span id="pageLabel"></span><button id="next"><span>NEXT</span><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg></button></div></div>
+<section id="toolsPane" aria-labelledby="toolsHeading" hidden>
+  <header class="tools-header">
+    <h1 id="toolsHeading">Tools</h1>
+    <button id="openDownloads" type="button">OPEN DOWNLOADS</button>
+  </header>
+  <div class="tool-grid">
+    <section class="tool-card background-tool" aria-labelledby="backgroundHeading">
+      <h2 id="backgroundHeading">Background remover</h2>
+      <div class="tool-options background-model">
+        <label for="backgroundModel">AI model</label>
+        <select id="backgroundModel">
+          <option value="general" data-download-size="192">General (BiRefNet Lite)</option>
+          <option value="ben2" data-download-size="223">Detailed (BEN2)</option>
+          <option value="anime" data-download-size="176">Anime (IS-Net)</option>
+        </select>
+      </div>
+      <div id="backgroundSetup" class="tool-setup">
+        <p id="backgroundModelDownload"></p>
+        <button id="setupBackground" class="tool-primary" type="button" disabled>DOWNLOAD &amp; SET UP</button>
+      </div>
+      <form id="backgroundForm" hidden>
+        <fieldset id="backgroundFields">
+          <div class="tool-file"><button id="pickSource" type="button">CHOOSE VIDEO</button><span id="sourceName">No video selected</span></div>
+          <label for="backgroundMode">Output background</label>
+          <div class="tool-options">
+            <select id="backgroundMode">
+              <option value="transparent">Transparent WebM</option>
+              <option value="apng">Transparent APNG (very large, short clips)</option>
+              <option value="color">Solid color MP4</option>
+              <option value="image">Image background MP4</option>
+              <option value="video">Looping video background MP4</option>
+            </select>
+            <input id="backgroundColor" type="color" aria-label="Background color" value="#00ff00" hidden>
+          </div>
+          <div class="tool-options">
+            <label for="backgroundSpeed">Processing</label>
+            <select id="backgroundSpeed">
+              <option value="quality">Quality</option>
+              <option value="fast">Fast (less precise in motion)</option>
+            </select>
+          </div>
+          <label><input id="cleanStripes" type="checkbox"> Remove moving diagonal stripes</label>
+          <div id="replacementPicker" class="tool-file" hidden><button id="pickReplacement" type="button">CHOOSE BACKGROUND</button><span id="replacementName"></span></div>
+          <button id="processBackground" class="tool-primary" type="submit" disabled>REMOVE BACKGROUND</button>
+        </fieldset>
+      </form>
+      <div id="backgroundPreview" class="background-preview" hidden>
+        <canvas id="backgroundFrame" aria-label="Latest processed cutout" role="img"></canvas>
+        <span id="backgroundFrameNumber"></span>
+      </div>
+      <div id="backgroundProgress" class="background-progress" role="progressbar" aria-label="Background removal progress" aria-valuemin="0" aria-valuemax="100" hidden><span></span></div>
+      <p id="backgroundStatus" class="tool-status" role="status"></p>
+      <button id="cancelBackground" class="tool-cancel" type="button" hidden>CANCEL</button>
+    </section>
+    <section class="tool-card" aria-labelledby="downloadHeading">
+      <h2 id="downloadHeading">Video downloader</h2>
+      <p>Save a YouTube video, Short, or public Instagram video as an MP4. The first download sets up yt-dlp and uses the included FFmpeg.</p>
+      <form id="videoDownloadForm">
+        <fieldset id="downloadFields">
+          <label for="videoLink">Video link</label>
+          <input id="videoLink" type="url" placeholder="https://…" required maxlength="2047" autocomplete="off" spellcheck="false">
+          <div class="tool-options">
+            <button id="startVideoDownload" class="tool-primary" type="submit">DOWNLOAD MP4</button>
+            <button id="updateDownloader" type="button" hidden>UPDATE DOWNLOADER</button>
+          </div>
+        </fieldset>
+      </form>
+      <progress id="downloadProgress" aria-label="Video download progress" max="1" hidden></progress>
+      <p id="downloadStatus" class="tool-status" role="status"></p>
+      <button id="cancelDownload" class="tool-cancel" type="button" hidden>CANCEL</button>
+    </section>
+  </div>
+  <p id="downloadsStatus" class="tool-status" role="status"></p>
+</section>
+</main><dialog id="renameDialog"><form id="renameForm"><h2>RENAME ANIMATION</h2><label for="renameValue">Name</label><input id="renameValue" type="text" maxlength="120" required autocomplete="off"><div id="renameError" role="status"></div><div class="rename-actions"><button id="renameCancel" type="button">CANCEL</button><button id="renameSave" type="submit">SAVE NAME</button></div></form></dialog><script src="beat-motion.js"></script><script src="beat-clock.js"></script><script src="gpu-presenter.js"></script><script src="player.js"></script><script src="renderer.js"></script><script src="tools-panel.js"></script><script src="rhythm-drive.js"></script><script src="smart-audio.js"></script></body></html>
 
 
 

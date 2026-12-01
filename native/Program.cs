@@ -93,7 +93,7 @@ static class Host
         }
         if (op == "add") {
             if (Dancers.Count >= 16) throw new InvalidOperationException("The stage is full.");
-            var dancer = new Dancer(id, Str(j, "file"), (int)Num(j, "x"), (int)Num(j, "y"), (int)Num(j, "width", 325), (int)Num(j, "height", 325), Bool(j, "hidden"), Str(j, "timingFile"));
+            var dancer = new Dancer(id, Str(j, "file"), (int)Num(j, "x"), (int)Num(j, "y"), (int)Num(j, "width", 325), (int)Num(j, "height", 325), Bool(j, "hidden"), Str(j, "timingFile"), Str(j, "inputCodec"));
             Dancers.Add(id, dancer); return;
         }
         if (!Dancers.TryGetValue(id, out var d)) return;
@@ -126,7 +126,7 @@ sealed class Dancer : IDisposable
     public readonly nint Window, Renderer, Hwnd;
     public readonly uint WindowId;
     public Decoder Decode { get; private set; }
-    readonly string sourceFile, timingFile;
+    readonly string sourceFile, timingFile, inputCodec;
     readonly AnimationClock ownClock = new();
     double sourceEnd, sharedNext, sharedOffset;
     bool firstDecoded = true;
@@ -159,9 +159,9 @@ sealed class Dancer : IDisposable
     readonly bool originallyLayered;
     LayeredPresenter? layered;
     Sdl.Rect destination;
-    public Dancer(string id, string file, int x, int y, int w, int h, bool testHidden, string timings = "")
+    public Dancer(string id, string file, int x, int y, int w, int h, bool testHidden, string timings = "", string codec = "")
     {
-        Id = id; sourceFile = file; timingFile = string.IsNullOrEmpty(timings) ? file : timings; width = Math.Clamp(w, 80, 16384); height = Math.Clamp(h, 80, 16384); hidden = testHidden;
+        Id = id; sourceFile = file; timingFile = string.IsNullOrEmpty(timings) ? file : timings; inputCodec = codec; width = Math.Clamp(w, 80, 16384); height = Math.Clamp(h, 80, 16384); hidden = testHidden;
         uint props = Sdl.SDL_CreateProperties();
         try {
             Sdl.SDL_SetStringProperty(props, "SDL.window.create.title", "Dance Deck character");
@@ -185,7 +185,7 @@ sealed class Dancer : IDisposable
             Win.SetWindowLongPtrW(Hwnd, -20, new nint((style | 0x08000080L) & ~0x00040000L));
             WindowId = Sdl.SDL_GetWindowID(Window);
             callback = Procedure; previous = Win.SetWindowLongPtrW(Hwnd, -4, Marshal.GetFunctionPointerForDelegate(callback));
-            Decode = new Decoder(Host.Ffmpeg, file, timingFile: timingFile);
+            Decode = new Decoder(Host.Ffmpeg, file, timingFile: timingFile, inputCodec: inputCodec);
         } catch { if (Renderer != 0) Sdl.SDL_DestroyRenderer(Renderer); Sdl.SDL_DestroyWindow(Window); throw; }
     }
     public void Bounds(int x, int y, int w, int h)
@@ -288,7 +288,7 @@ sealed class Dancer : IDisposable
     public void Restart() {
         int count = Decode.FrameCount; double sourceFPS = Decode.FPS;
         int startFrame = Shared && count > 1 ? (int)(Host.GroupClock.Position % count) : 0;
-        Decode.Dispose(); Decode = new Decoder(Host.Ffmpeg, sourceFile, startFrame, sourceFPS, timingFile);
+        Decode.Dispose(); Decode = new Decoder(Host.Ffmpeg, sourceFile, startFrame, sourceFPS, timingFile, inputCodec);
         firstDecoded = true; sourceEnd = sharedNext = sharedOffset = 0;
         // Keep the current texture visible until the new decoder supplies frame zero.
     }

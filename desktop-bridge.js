@@ -10,6 +10,8 @@
   const dance = {};
   const calls = { poster:'media-poster',mediaSource:'media-source',library:'library',startupGet:'startup-get',startupSet:'startup-set',beatArm:'beat-arm',configure:'library-configure',deleteFromLibrary:'library-delete',rename:'library-rename',addFolder:'add-folder',spawn:'spawn',stage:'stage',controlsGet:'controls-get',controlsAction:'controls-action',search:'workshop-search',item:'workshop-item',download:'download-item' };
   for (const [name, channel] of Object.entries(calls)) dance[name] = (...args) => invoke(channel, ...args);
+  dance.mediaTool = (action, ...args) => invoke('media-tool', action, ...args);
+  dance.onMediaToolProgress = callback => on('media-tool-progress', callback);
   dance.beatSettingsGet = () => invoke('beat-settings-get');
   dance.beatSettingsSet = value => invoke('beat-settings-set', value);
   dance.beatEnabledGet = () => invoke('beat-enabled-get');

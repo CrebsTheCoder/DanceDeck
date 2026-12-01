@@ -48,20 +48,25 @@ sealed class Decoder : IDisposable
     public bool Still;
     public long Decoded;
     public long Memory { get { try { process?.Refresh(); return process?.PrivateMemorySize64 ?? 0; } catch { return 0; } } }
-    public Decoder(string ffmpeg, string file, int startFrame = 0, double sourceFPS = 30, string? timingFile = null)
+    public Decoder(string ffmpeg, string file, int startFrame = 0, double sourceFPS = 30, string? timingFile = null, string inputCodec = "")
     {
         FPS = sourceFPS;
         Durations = ReadTimings(timingFile ?? file); imageDuration = Durations.Sum();
         if (Durations.Length > 0) { FPS = Durations.Length / imageDuration; Still = Durations.Length == 1; }
-        _ = Task.Run(() => Run(ffmpeg, file, Math.Max(0, startFrame)));
+        _ = Task.Run(() => Run(ffmpeg, file, Math.Max(0, startFrame), inputCodec));
     }
-    async Task Run(string ffmpeg, string file, int startFrame)
+    async Task Run(string ffmpeg, string file, int startFrame, string inputCodec)
     {
         string errors = ""; Task? stderr = null;
         try
         {
             var info = new ProcessStartInfo(ffmpeg) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
             foreach (var arg in new[] { "-hide_banner", "-loglevel", "info", "-nostdin", "-threads", "1", "-filter_threads", "1", "-stream_loop", "-1", "-i", file, "-an", "-vf", "scale=w='min(2048,iw)':h='min(2048,ih)':force_original_aspect_ratio=decrease:flags=lanczos", "-c:v", "bmp", "-threads", "1", "-pix_fmt", "bgra", "-fps_mode", "passthrough", "-f", "image2pipe", "pipe:1" }) info.ArgumentList.Add(arg);
+            if (inputCodec is "libvpx" or "libvpx-vp9") {
+                int inputIndex = info.ArgumentList.IndexOf("-i");
+                info.ArgumentList.Insert(inputIndex, "-c:v");
+                info.ArgumentList.Insert(inputIndex + 1, inputCodec);
+            }
             if (startFrame > 0) {
                 // Output seeking is accurate for GIF/APNG variable frame timings. It skips
                 // stale frames inside FFmpeg rather than presenting a catch-up burst.

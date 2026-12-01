@@ -1,0 +1,7 @@
+FFprobe 64-bit Windows build from www.gyan.dev
+
+Version: 2023-02-13-git-2296078397-essentials_build-www.gyan.dev
+Package: @ffprobe-installer/win32-x64 5.1.0
+License: GPL v3 (see FFmpeg-GPL-3.txt)
+Source Code: https://github.com/FFmpeg/FFmpeg/commit/2296078397
+Build configuration: run ffprobe.exe -buildconf

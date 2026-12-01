@@ -74,3 +74,45 @@ nav .active:hover:not(:disabled){background:#e9563b}
 .beat-motion-controls select{width:100%;padding:10px;border:2px solid #171717;border-radius:8px;background:#eae5db;font:12px Arial;cursor:pointer}
 .beat-motion-controls input{width:100%;margin:0;accent-color:#087bff;cursor:pointer}
 .beat-motion-controls small{font-size:10px;line-height:15px;color:#625d56}
+
+#toolsPane{padding:30px 0 24px}
+.tools-header{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:22px}
+.tools-header h1{margin:0;font-size:34px;letter-spacing:-.04em}
+.tools-header p,.tool-card p{margin:8px 0 0;color:#514b43;font-size:14px;line-height:1.5}
+.tool-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}
+.tool-card{min-width:0;padding:22px;border:2px solid #171717;border-radius:14px;background:#fffdf7;box-shadow:4px 4px #171717}
+.tool-card h2{margin:0;font-size:21px;letter-spacing:-.025em}
+.tool-card button,.tools-header button{font-size:11px;min-height:42px}
+.tool-card .tool-primary{background:#c7fb65;justify-self:start}
+.tool-card .tool-primary:hover:not(:disabled){background:#d5ff8c}
+.tool-card .tool-setup{margin-top:20px;padding:13px 14px 15px;border:2px dashed #8a8075;border-radius:10px;background:#f5f0e6}
+.tool-setup p{margin:0 0 10px}
+.tool-card form{margin-top:19px}
+.tool-card fieldset{border:0;padding:0;margin:0;min-width:0;display:grid;gap:10px}
+.tool-card label{font-size:13px;font-weight:700}
+.tool-card input[type=url],.tool-card select{width:100%;min-height:42px;border:2px solid #171717;border-radius:9px;padding:8px 11px;background:#fffdf7;color:#171717;font-size:14px}
+.tool-card input[type=color]{width:52px;height:42px;padding:3px;border:2px solid #171717;border-radius:9px;background:#fffdf7;cursor:pointer}
+.tool-options,.tool-file{display:flex;align-items:center;gap:10px}
+.tool-options{flex-wrap:wrap}
+.tool-options select{width:auto;max-width:100%;min-width:0}
+.tool-file span{overflow-wrap:anywhere;font-size:13px;color:#514b43}
+.tool-file button{flex:none}
+.tool-card progress{display:block;width:100%;height:12px;margin:18px 0 0;accent-color:#087bff}
+.tool-status{overflow-wrap:anywhere;user-select:text}
+.tool-status:empty{display:none}
+.tool-hint{font-size:12px;line-height:1.45;color:#5d554c;margin:2px 0 0}
+.tool-card .tool-error,.tool-error{color:#971e12}
+.tool-cancel{margin-top:10px}
+nav #toolsTab:focus-visible,#toolsPane :is(button,input,select):focus-visible{outline:2px solid #084e98;outline-offset:3px}
+@media(max-width:760px){.tool-grid{grid-template-columns:1fr}.tools-header{align-items:flex-start;flex-wrap:wrap}}
+
+.background-model{margin-top:15px}
+.background-preview{position:relative;display:grid;place-items:center;margin-top:16px;min-height:120px;border:2px solid #171717;border-radius:10px;overflow:hidden;background:repeating-conic-gradient(#e5e1d8 0 25%,#f7f3ea 0 50%) 0/20px 20px}
+.background-preview canvas{display:block;width:auto;height:auto;max-width:100%;max-height:178px}
+.background-preview span{position:absolute;bottom:7px;right:7px;border-radius:5px;background:#171717;color:#fff;padding:3px 6px;font-size:11px}
+.background-progress{height:12px;overflow:hidden;margin-top:12px;border:1px solid #171717;border-radius:999px;background:#eee9df}
+.background-progress span{display:block;height:100%;width:0;border-radius:inherit;background:repeating-linear-gradient(120deg,#a2dc47 0 12px,#c7fb65 12px 24px);background-size:28px 12px;animation:background-progress-flow .75s linear infinite;transition:width .28s ease}
+.background-progress.indeterminate span{width:35%;animation:background-progress-sweep 1.4s ease-in-out infinite alternate}
+@keyframes background-progress-flow{to{background-position:28px 0}}
+@keyframes background-progress-sweep{from{transform:translateX(-40%)}to{transform:translateX(226%)}}
+@media(prefers-reduced-motion:reduce){.background-progress span,.background-progress.indeterminate span{animation:none;transition:none}}

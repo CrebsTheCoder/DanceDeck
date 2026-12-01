@@ -3,6 +3,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
+const { webmAlphaCodec } = require('./video-background');
 class MediaCache {
   constructor(root, { cores = os.availableParallelism(), memory = os.totalmem() } = {}) {
     this.root = root; this.jobs = new Map(); this.queue = []; this.previewControllers = new Set();
@@ -50,11 +51,11 @@ class MediaCache {
     });
   }
   async poster(file) {
-    const key = await this.key(file, 'poster256'), target = path.join(this.root, key + '.png');
+    const key = await this.key(file, path.extname(file).toLowerCase() === '.webm' ? 'poster256-webm-alpha' : 'poster256'), target = path.join(this.root, key + '.png');
     if (await fs.stat(target).catch(() => null)) return target;
     return this.enqueue(key, 1, async () => {
       await fs.mkdir(this.root, { recursive: true }); const temporary = target + '.part';
-      try { await this.run(['-i', file, '-frames:v', '1', '-vf', 'scale=256:256:force_original_aspect_ratio=decrease', '-threads', '1', '-c:v', 'png', '-f', 'image2', temporary]); await fs.rename(temporary, target); return target; }
+      try { const codec = await webmAlphaCodec(file); await this.run([...(codec ? ['-c:v', codec] : []), '-i', file, '-frames:v', '1', '-vf', 'scale=256:256:force_original_aspect_ratio=decrease', '-threads', '1', '-c:v', 'png', '-f', 'image2', temporary]); await fs.rename(temporary, target); return target; }
       catch (error) { await fs.unlink(temporary).catch(() => {}); throw error; }
     });
   }

@@ -7,6 +7,8 @@ const { restoreBounds } = require('./stage-bounds');
 const { AnimationSync } = require('./animation-sync');
 const { BeatMotion } = require('./beat-motion');
 const { readStartup, setStartup } = require('./startup-registry');
+const { MediaTools } = require('./media-tools');
+const { webmAlphaCodec } = require('./video-background');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -54,6 +56,12 @@ const workshop = 'C:\\Program Files (x86)\\Steam\\steamapps\\workshop\\content\\
 // Isolate Chromium's disposable caches from older/running app versions and
 // elevated profiles, while keeping preferences in the existing userData path.
 const sessionCache = path.join(app.getPath('temp'), 'DanceDeck-cache', String(process.pid));
+const mediaTools = new MediaTools(
+  path.join(process.env.DANCEDECK_DATA || process.env.LOCALAPPDATA || app.getPath('userData'), 'DanceDeck', 'media-tools'),
+  active => app.setMediaToolActive(active),
+);
+const toolFiles = new Map();
+let toolPickerOpen = false;
 require('node:fs').mkdirSync(sessionCache, { recursive: true });
 app.setPath('sessionData', sessionCache);
 app.commandLine.appendSwitch('disk-cache-dir', path.join(sessionCache, 'Cache'));
@@ -267,6 +275,48 @@ async function mediaSource(id, preview = false, edge = 4096) {
   return media ? { ...media, file: undefined, url: mediaURL(media.file) } : null;
 }
 ipcMain.handle('media-source', (_, id, preview, edge) => mediaSource(id, !!preview, edge));
+ipcMain.handle('media-tool', async (event, action, value) => {
+  if (!main || event.sender !== main.webContents) throw new Error('Open Tools in the Dance Deck library.');
+  const report = tool => state => {
+    if (main.isDestroyed()) return;
+    if (state.preview && (!main.isVisible() || main.isMinimized())) {
+      const { preview, ...progress } = state;
+      event.sender.send('media-tool-progress', { tool, ...progress });
+      return;
+    }
+    event.sender.send('media-tool-progress', { tool, ...state });
+  };
+  switch (action) {
+    case 'status': return mediaTools.status();
+    case 'pick': {
+      if (!['source', 'image', 'video'].includes(value) || toolPickerOpen) return null;
+      toolPickerOpen = true;
+      try {
+        const chosen = await dialog.showToolFile(main, value);
+        if (!chosen) return null;
+        toolFiles.set(value, chosen);
+        return path.basename(chosen);
+      } finally { toolPickerOpen = false; }
+    }
+    case 'setup': await mediaTools.setupModel(value, report('background')); return mediaTools.status();
+    case 'process': {
+      const { mode, color, cleanStripes, modelId, speed } = value || {};
+      if (!['transparent', 'apng', 'color', 'image', 'video'].includes(mode)) throw new Error('Choose an output background.');
+      const file = toolFiles.get('source');
+      const background = toolFiles.get(mode);
+      if (!file || (['image', 'video'].includes(mode) && !background)) throw new Error('Choose the source and background files first.');
+      if (mode === 'color' && (typeof color !== 'string' || !/^#[\da-f]{6}$/i.test(color))) throw new Error('Choose a background color.');
+      return mediaTools.removeBackground({ file, mode, color, background, modelId, fast: speed === 'fast', preview: true, cleanStripes: cleanStripes === true }, shell.downloadsPath, report('background'));
+    }
+    case 'download': return mediaTools.download(value, shell.downloadsPath, report('download'));
+    case 'update': await mediaTools.updateDownloader(report('download')); return mediaTools.status();
+    case 'cancel':
+      if (value === 'background' || value === 'download') mediaTools.cancel(value);
+      return true;
+    case 'downloads': await shell.openDownloads(); return true;
+    default: throw new Error('Unknown media tool action.');
+  }
+});
 ipcMain.handle('media-poster', async (_, id) => {
   if (!assets.has(id) || removed(id)) return null;
   return mediaURL(await mediaCache.poster(assets.get(id)));
@@ -295,6 +345,7 @@ async function spawnDancer(id, restored) {
   w.on('closed', () => { animationSync.remove(w); if (controlTarget === w && controlWindow && !controlWindow.isDestroyed()) controlWindow.close(); dancers.delete(token); changed(); if (!w.playbackFailed) saveStage().catch(() => {}); });
   try {
     if (main && !main.isDestroyed()) main.webContents.send('prepare-progress', { id, progress: .1 });
+    w.inputCodec = await webmAlphaCodec(assets.get(id));
     await w.open();
     if (removed(id)) { w.close(); throw new Error('Animation unavailable.'); }
     w.setOpacity(pref.opacity); w.webContents.send('fps', w.fps); w.webContents.send('flip', { x: !!pref.flipX, y: !!pref.flipY });
@@ -477,7 +528,7 @@ ipcMain.handle('download-item', async (event, id) => {
 let quitFlushed = false;
 app.on('before-quit', event => {
   quitting = true;
-  if (!quitFlushed) { event.preventDefault(); saveQueue.catch(() => {}).finally(() => { quitFlushed = true; app.quit(); }); }
+  if (!quitFlushed) { event.preventDefault(); Promise.allSettled([saveQueue, mediaTools.stop()]).finally(() => { quitFlushed = true; app.quit(); }); }
 });
 app.on('will-quit', () => { nativeRenderer?.close(); clearInterval(layerTimer); tray?.destroy(); });
 app.on('window-all-closed', () => {});
