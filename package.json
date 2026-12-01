@@ -1,6 +1,6 @@
 {
   "name": "dance-deck",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Transparent desktop dancers with a bold neubrutalist library",
   "main": "desktop-entry.cjs",
