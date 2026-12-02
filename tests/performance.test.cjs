@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { MediaCache } = require('../media-cache');
+const { MediaCache } = require('../app/media-cache');
 const turn = () => new Promise(resolve => setImmediate(resolve));
 
 test('preparation shares futures and prioritises desktop work within its memory budget', async () => {

@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { stripeCleanup } = require('../stripe-cleanup');
+const { stripeCleanup } = require('../app/stripe-cleanup');
 
 test('moving stripe evidence clears an enclosed fragment without clearing moving bread', () => {
   const width = 480, height = 360;

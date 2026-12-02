@@ -4,7 +4,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const run = promisify(execFile);
-const { NativeRenderer } = require('../native-renderer');
+const { NativeRenderer } = require('../app/native-renderer');
 const files = process.argv.slice(2);
 if (files.length !== 2 || files.some(file => !fs.existsSync(file))) throw Error('Pass two animation file paths.');
 process.env.DANCEDECK_NATIVE_TEST_HIDDEN = '1';

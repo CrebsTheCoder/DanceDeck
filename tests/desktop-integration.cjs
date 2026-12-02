@@ -1,9 +1,10 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const { spawnSync } = require('node:child_process');
 const root = path.join(__dirname, '..'), build = path.join(root, 'build-webview2');
-const temporary = fs.mkdtempSync(path.join(root, '.desktop-test-'));
+const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'dance-deck-desktop-'));
 const folder = path.join(temporary, 'assets'); fs.mkdirSync(folder);
 let result = spawnSync(require('ffmpeg-static'), ['-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=size=96x96:rate=12:duration=2','-plays','0',path.join(folder,'fixture.apng')], { windowsHide:true });
 assert.equal(result.status, 0, result.stderr?.toString());

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 test('preview colors keep the dominant hue and shade it with the dark secondary color', () => {
-  const source = fs.readFileSync(path.join(__dirname, '../renderer.js'), 'utf8');
+  const source = fs.readFileSync(path.join(__dirname, '../app/renderer.js'), 'utf8');
   const context = vm.createContext({ pixels: new Uint8ClampedArray([
     200, 32, 100, 255, 220, 48, 108, 255,
     16, 16, 16, 255, 16, 16, 16, 255, 16, 16, 16, 255,
@@ -17,7 +17,7 @@ test('preview colors keep the dominant hue and shade it with the dark secondary 
 });
 
 test('preview zoom lifts padded artwork and preserves artwork near an edge', () => {
-  const source = fs.readFileSync(path.join(__dirname, '../renderer.js'), 'utf8');
+  const source = fs.readFileSync(path.join(__dirname, '../app/renderer.js'), 'utf8');
   const pixels = new Uint8ClampedArray(10 * 10 * 4);
   const context = vm.createContext({ pixels });
   vm.runInContext(source.slice(source.indexOf('function previewScale'), source.indexOf('function stylePreview')), context);
@@ -30,7 +30,7 @@ test('preview zoom lifts padded artwork and preserves artwork near an edge', () 
 
 test('visible library cards animate automatically without hover and stop in the background', async () => {
   let created = 0, destroyed = 0, rendered = 0;
-  const source = fs.readFileSync(path.join(__dirname, '../renderer.js'), 'utf8');
+  const source = fs.readFileSync(path.join(__dirname, '../app/renderer.js'), 'utf8');
   const helpers = source.slice(source.indexOf('// Animate every visible card'), source.indexOf('function render()'));
   const context = vm.createContext({
     setTimeout, clearTimeout, console,
@@ -55,7 +55,7 @@ test('visible library cards animate automatically without hover and stop in the 
 });
 
 test('restored previews use geometry even when browser visibility tracking is stale', () => {
-  const source = fs.readFileSync(path.join(__dirname, '../renderer.js'), 'utf8');
+  const source = fs.readFileSync(path.join(__dirname, '../app/renderer.js'), 'utf8');
   let callback, options, refreshed = 0;
   const target = {};
   const record = { poster: {}, item: {} };
@@ -72,7 +72,7 @@ test('restored previews use geometry even when browser visibility tracking is st
 });
 
 test('download progress distinguishes waiting from measured completion', () => {
-  const source = fs.readFileSync(path.join(__dirname, '../renderer.js'), 'utf8');
+  const source = fs.readFileSync(path.join(__dirname, '../app/renderer.js'), 'utf8');
   const classes = new Set(), attributes = {}, styles = {};
   const button = {
     dataset: { progressLocal: 'false' },
@@ -92,7 +92,7 @@ test('download progress distinguishes waiting from measured completion', () => {
 });
 
 test('tray restore and recreated WebViews resync visibility without requiring focus', () => {
-  const source = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8');
+  const source = fs.readFileSync(path.join(__dirname, '../app/main.js'), 'utf8');
   const events = {}, webEvents = {}, sent = [];
   let visible = false, minimized = false, cancelled = 0;
   const context = vm.createContext({

@@ -24,7 +24,7 @@
 <input id="beatOffset" type="range" min="-250" max="250" step="10" value="0" aria-describedby="beatOffsetHelp">
 <small id="beatOffsetHelp">If hits feel late, move right. If early, move left.</small>
 </div><button id="unlock">UNLOCK ALL</button><button id="clear">CLEAR ALL</button></section></details></nav>
-<div id="libraryPane"><section class="toolbar"><input id="search" placeholder="Search characters by name…" aria-label="Search characters by name"><select id="sort" aria-label="Workshop order" hidden><option value="recent">Newest</option><option value="popular">Popular · all time</option></select><button id="find" hidden><svg class="button-icon" aria-hidden="true"
+<div id="libraryPane"><button id="workshopUpload" type="button" hidden>Upload to Workshop</button><section class="toolbar"><input id="search" placeholder="Search characters by name…" aria-label="Search characters by name"><select id="sort" aria-label="Workshop order" hidden><option value="recent">Newest</option><option value="popular">Popular · all time</option></select><button id="find" hidden><svg class="button-icon" aria-hidden="true"
   xmlns="http://www.w3.org/2000/svg"
   width="24"
   height="24"
@@ -114,7 +114,28 @@
   </div>
   <p id="downloadsStatus" class="tool-status" role="status"></p>
 </section>
-</main><dialog id="renameDialog"><form id="renameForm"><h2>RENAME ANIMATION</h2><label for="renameValue">Name</label><input id="renameValue" type="text" maxlength="120" required autocomplete="off"><div id="renameError" role="status"></div><div class="rename-actions"><button id="renameCancel" type="button">CANCEL</button><button id="renameSave" type="submit">SAVE NAME</button></div></form></dialog><script src="beat-motion.js"></script><script src="beat-clock.js"></script><script src="gpu-presenter.js"></script><script src="player.js"></script><script src="renderer.js"></script><script src="tools-panel.js"></script><script src="rhythm-drive.js"></script><script src="smart-audio.js"></script></body></html>
+</main><dialog id="renameDialog"><form id="renameForm"><h2>RENAME ANIMATION</h2><label for="renameValue">Name</label><input id="renameValue" type="text" maxlength="120" required autocomplete="off"><div id="renameError" role="status"></div><div class="rename-actions"><button id="renameCancel" type="button">CANCEL</button><button id="renameSave" type="submit">SAVE NAME</button></div></form></dialog><dialog id="workshopDialog" aria-labelledby="workshopUploadHeading">
+  <form id="workshopUploadForm">
+    <h2 id="workshopUploadHeading">Upload to Workshop</h2>
+    <fieldset id="workshopUploadFields">
+      <div class="tool-file"><button id="workshopContent" type="button">Choose animation</button><span id="workshopContentName">No animation selected</span></div>
+      <div class="tool-file"><button id="workshopPreview" type="button">Choose preview</button><span id="workshopPreviewName">No preview selected</span></div>
+      <label for="workshopTitle">Title</label>
+      <input id="workshopTitle" maxlength="128" required>
+      <label for="workshopDescription">Description</label>
+      <textarea id="workshopDescription" rows="4" maxlength="7999"></textarea>
+      <label for="workshopVisibility">Visibility</label>
+      <select id="workshopVisibility"><option value="0">Public</option><option value="1">Friends only</option><option value="2" selected>Private</option><option value="3">Unlisted</option></select>
+    </fieldset>
+    <p id="workshopUploadStatus" role="status"></p>
+    <button id="workshopAgreement" type="button">Steam Workshop Agreement</button>
+    <div class="rename-actions">
+      <button id="workshopView" type="button" hidden>View on Steam</button>
+      <button id="workshopClose" type="button">Cancel</button>
+      <button id="workshopPublish" type="submit">Upload</button>
+    </div>
+  </form>
+</dialog><script src="beat-motion.js"></script><script src="beat-clock.js"></script><script src="gpu-presenter.js"></script><script src="player.js"></script><script src="renderer.js"></script><script src="tools-panel.js"></script><script src="rhythm-drive.js"></script><script src="smart-audio.js"></script></body></html>
 
 
 

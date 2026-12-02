@@ -116,3 +116,17 @@ nav #toolsTab:focus-visible,#toolsPane :is(button,input,select):focus-visible{ou
 @keyframes background-progress-flow{to{background-position:28px 0}}
 @keyframes background-progress-sweep{from{transform:translateX(-40%)}to{transform:translateX(226%)}}
 @media(prefers-reduced-motion:reduce){.background-progress span,.background-progress.indeterminate span{animation:none;transition:none}}
+#workshopUpload { margin-top: 24px; background: #c7fb65; }
+#workshopUpload:hover, #workshopPublish:hover { background: #fff16b; }
+#workshopDialog { width: min(540px, 90vw); max-height: 90vh; padding: 24px; border: 3px solid #171717; background: #fffdf7; box-shadow: 8px 8px #171717; }
+#workshopDialog::backdrop { background: rgba(23,23,23,.45); }
+#workshopDialog h2 { margin: 0 0 20px; }
+#workshopUploadFields { display: grid; gap: 10px; padding: 0; margin: 0; border: 0; min-width: 0; }
+#workshopUploadFields label { font-size: 13px; font-weight: bold; }
+#workshopUploadFields input, #workshopUploadFields textarea, #workshopUploadFields select { width: 100%; border: 2px solid #171717; background: #fffdf7; padding: 8px; font: inherit; }
+#workshopUploadFields textarea { resize: vertical; }
+#workshopDialog :focus-visible { outline: 2px solid #087bff; outline-offset: 2px; }
+#workshopUploadFields .tool-file { overflow-wrap: anywhere; }
+#workshopUploadStatus { font-size: 14px; }
+#workshopDialog .rename-actions { flex-wrap: wrap; }
+#workshopPublish { background: #c7fb65; }

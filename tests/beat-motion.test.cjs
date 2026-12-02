@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { BeatMotion, BeatTracker, AutoCurveSelector } = require('../beat-motion');
-const { BeatPlaybackClock } = require('../beat-clock');
-const { RhythmDrive } = require('../rhythm-drive');
+const { BeatMotion, BeatTracker, AutoCurveSelector } = require('../app/beat-motion');
+const { BeatPlaybackClock } = require('../app/beat-clock');
+const { RhythmDrive } = require('../app/rhythm-drive');
 
 const state = (curve = 'hero', extra = {}) => ({ enabled: true, rhythmActive: true, bpm: 120, epoch: 1000, drive: 1, intensity: 1, curve, ...extra });
 

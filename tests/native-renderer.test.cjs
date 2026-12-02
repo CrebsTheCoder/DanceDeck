@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { NativeDancer } = require('../native-renderer');
-const { MediaCache } = require('../media-cache');
+const { NativeDancer } = require('../app/native-renderer');
+const { MediaCache } = require('../app/media-cache');
 
 test('native resize changes physical bounds without raising or recreating the character', () => {
   const commands = [];
@@ -46,7 +46,7 @@ test('hiding the library aborts preview work and removes queued preview futures'
 // Desktop startup must not wait for a whole-animation transcode again.
 test('desktop opens original animation directly without a preparation pass', () => {
   const fs = require('node:fs');
-  const source = fs.readFileSync(require('node:path').join(__dirname, '../main.js'), 'utf8');
+  const source = fs.readFileSync(require('node:path').join(__dirname, '../app/main.js'), 'utf8');
   const spawn = source.slice(source.indexOf('async function spawnDancer'), source.indexOf("ipcMain.handle('spawn'"));
   assert.match(spawn, /nativeRenderer\.create\(token, assets\.get\(id\), bounds\)/);
   assert.doesNotMatch(spawn, /mediaCache\.(?:nativePlayback|playback)/);

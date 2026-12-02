@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$script = Join-Path $PSScriptRoot '../startup-task.ps1'
+$script = Join-Path $PSScriptRoot '../app/startup-task.ps1'
 $exe = Join-Path $PSScriptRoot '../build-webview2/Dance Deck.exe'
 $name = "Dance Deck Startup Check-$PID"
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value

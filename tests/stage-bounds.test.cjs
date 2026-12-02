@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { restoreBounds } = require('../stage-bounds');
+const { restoreBounds } = require('../app/stage-bounds');
 const displays = [{ bounds: { x: 0, y: 0, width: 2560, height: 1440 } }];
 
 test('restart preserves placements with transparent padding beyond screen edges', () => {

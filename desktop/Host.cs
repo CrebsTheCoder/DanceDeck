@@ -89,6 +89,8 @@ internal sealed class DesktopApp : ApplicationContext
                     string filter = m.GetProperty("kind").GetString() switch {
                         "source" or "video" => videos,
                         "image" => "Images|*.png;*.jpg;*.jpeg;*.webp;*.bmp",
+                        "workshop-content" => "Animations and videos|*.gif;*.apng;*.webp;*.png;*.mp4;*.webm;*.m4v",
+                        "workshop-preview" => "Workshop preview images|*.png;*.jpg;*.jpeg;*.gif",
                         _ => throw new ArgumentException("Unknown media type.")
                     };
                     using (var picker = new OpenFileDialog { Filter = filter, CheckFileExists = true, InitialDirectory = Native.DownloadsPath() })
@@ -101,6 +103,13 @@ internal sealed class DesktopApp : ApplicationContext
                     if (m.GetProperty("op").GetString() == "open-downloads")
                         Process.Start(new ProcessStartInfo(downloads) { UseShellExecute = true });
                     result = downloads;
+                    break;
+                case "open-workshop-page":
+                    string target = m.GetProperty("target").GetString()!;
+                    string workshopUrl = target == "agreement" ? "https://steamcommunity.com/sharedfiles/workshoplegalagreement"
+                        : ulong.TryParse(target, out ulong itemId) ? $"https://steamcommunity.com/sharedfiles/filedetails/?id={itemId}"
+                        : throw new ArgumentException("Invalid Workshop item.");
+                    Process.Start(new ProcessStartInfo(workshopUrl) { UseShellExecute = true });
                     break;
                 case "trash": FileSystem.DeleteFile(m.GetProperty("file").GetString()!, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin, UICancelOption.ThrowException); break;
                 case "tray": var menu = new ContextMenuStrip(); int index = 0; foreach (var item in m.GetProperty("items").EnumerateArray()) { int current = index++; if (item.TryGetProperty("type", out var it) && it.GetString() == "separator") menu.Items.Add(new ToolStripSeparator()); else menu.Items.Add(item.GetProperty("label").GetString(), null, (_, _) => Send(new { type = "tray", index = current })); } tray.ContextMenuStrip?.Dispose(); tray.ContextMenuStrip = menu; break;

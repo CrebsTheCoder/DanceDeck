@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
-Set-Location -LiteralPath $PSScriptRoot
+$projectRoot = Split-Path -Parent $PSScriptRoot
+Set-Location -LiteralPath $projectRoot
 if (-not (Test-Path -LiteralPath 'build-webview2/Dance Deck.exe')) {
     throw 'Build the application first with npm run build:desktop.'
 }
@@ -8,14 +9,14 @@ $compiler = Get-Command makensis.exe -ErrorAction SilentlyContinue
 $compilerPath = if ($compiler) { $compiler.Source } else { Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe' }
 if (-not (Test-Path -LiteralPath $compilerPath)) {
     $localCompiler = @(
-        Get-Item -LiteralPath (Join-Path $PSScriptRoot 'tools/nsis/makensis.exe') -ErrorAction SilentlyContinue
-        Get-ChildItem -Path (Join-Path $PSScriptRoot 'releases/compiler/nsis-*/makensis.exe') -File -ErrorAction SilentlyContinue
+        Get-Item -LiteralPath (Join-Path $projectRoot 'tools/nsis/makensis.exe') -ErrorAction SilentlyContinue
+        Get-ChildItem -Path (Join-Path $projectRoot 'releases/compiler/nsis-*/makensis.exe') -File -ErrorAction SilentlyContinue
     ) | Select-Object -First 1
     if (-not $localCompiler) { throw 'Install NSIS 3 and add its directory to PATH, then retry.' }
     $compilerPath = $localCompiler.FullName
 }
 
-$bootstrapper = Join-Path $PSScriptRoot 'installer/MicrosoftEdgeWebview2Setup.exe'
+$bootstrapper = Join-Path $projectRoot 'installer/MicrosoftEdgeWebview2Setup.exe'
 if (-not (Test-Path -LiteralPath $bootstrapper)) {
     Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $bootstrapper
 }

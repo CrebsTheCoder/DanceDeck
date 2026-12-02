@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$root = Join-Path $PSScriptRoot ('.shutdown-test-' + [Guid]::NewGuid().ToString('N'))
+$root = Join-Path ([IO.Path]::GetTempPath()) ('dance-deck-shutdown-' + [Guid]::NewGuid().ToString('N'))
 $target = Join-Path $root 'target'
 $other = Join-Path $root 'unrelated'
 New-Item -ItemType Directory -Path $target, $other | Out-Null

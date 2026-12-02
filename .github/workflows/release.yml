@@ -67,7 +67,7 @@ jobs:
           }
 
       - name: Build installer
-        run: ./build-installer.ps1
+        run: npm run build:installer
 
       - name: Package portable app
         run: |

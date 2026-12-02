@@ -1,6 +1,6 @@
 const { app, BrowserWindow, ipcMain, dialog, screen, protocol, net, Tray, Menu, desktopCapturer, shell } = require('./desktop-host');
 const { parseWorkshopPage } = require('./workshop');
-const { downloadWithSteam } = require('./steam-client');
+const { downloadWithSteam, uploadWithSteam } = require('./steam-client');
 const { MediaCache } = require('./media-cache');
 const { NativeRenderer } = require('./native-renderer');
 const { restoreBounds } = require('./stage-bounds');
@@ -492,6 +492,53 @@ ipcMain.handle('workshop-search', (event, input = {}) => {
   return cached ? cached.result : workshopRequests.get(key);
 });
 ipcMain.handle('workshop-item', (_, id) => /^\d{1,20}$/.test(String(id)) ? details([String(id)]) : Promise.reject(new Error('Enter the numeric Workshop item ID.')));
+const workshopPreviews = new Set(['.png', '.jpg', '.jpeg', '.gif']);
+let workshopUpload = {}, workshopUploadBusy = false;
+async function validateWorkshopFile(file, allowed, maxBytes = Infinity) {
+  if (!file || !allowed.has(path.extname(file).toLowerCase())) throw new Error('Choose a supported file.');
+  const stat = await fs.stat(file);
+  if (!stat.isFile() || !stat.size) throw new Error('Choose a file that is not empty.');
+  if (stat.size > maxBytes) throw new Error('Choose a Workshop preview image smaller than 1 MB.');
+}
+ipcMain.handle('workshop-upload', async (event, action, input) => {
+  if (!main || event.sender !== main.webContents) return;
+  if (workshopUploadBusy) throw new Error('The Workshop upload form is busy.');
+  workshopUploadBusy = true;
+  let staging;
+  try {
+    if (action === 'reset') { workshopUpload = {}; return; }
+    if (action === 'agreement') return await shell.openWorkshopPage('agreement');
+    if (action === 'view' && workshopUpload.id) return await shell.openWorkshopPage(String(workshopUpload.id));
+    if (action === 'content' || action === 'preview') {
+      const file = await dialog.showToolFile(main, `workshop-${action}`);
+      if (!file) return null;
+      await validateWorkshopFile(file, action === 'content' ? formats : workshopPreviews, action === 'preview' ? 999999 : Infinity);
+      workshopUpload[action] = file;
+      return path.basename(file);
+    }
+    if (action !== 'publish' || workshopUpload.published) throw new Error('Open a new Workshop upload form.');
+    const title = typeof input?.title === 'string' ? input.title.trim() : '';
+    const description = typeof input?.description === 'string' ? input.description.trim() : '';
+    const visibility = input?.visibility;
+    if (!title || Buffer.byteLength(title) >= 129) throw new Error('Use a title of up to 128 UTF-8 bytes.');
+    if (Buffer.byteLength(description) >= 8000) throw new Error('Use a description shorter than 8,000 UTF-8 bytes.');
+    if (![0, 1, 2, 3].includes(visibility)) throw new Error('Choose a visibility setting.');
+    await validateWorkshopFile(workshopUpload.content, formats);
+    await validateWorkshopFile(workshopUpload.preview, workshopPreviews, 999999);
+    staging = await fs.mkdtemp(path.join(sessionCache, 'workshop-'));
+    const folder = path.join(staging, 'content');
+    const preview = path.join(staging, path.basename(workshopUpload.preview));
+    await fs.mkdir(folder);
+    await fs.copyFile(workshopUpload.content, path.join(folder, path.basename(workshopUpload.content)));
+    await fs.copyFile(workshopUpload.preview, preview);
+    const result = await uploadWithSteam({ folder, preview, title, description, visibility }, workshopUpload);
+    workshopUpload.published = true;
+    return result;
+  } finally {
+    if (staging) await fs.rm(staging, { recursive: true, force: true }).catch(console.error);
+    workshopUploadBusy = false;
+  }
+});
 ipcMain.handle('download-item', async (event, id) => {
   if (!/^\d{1,20}$/.test(String(id))) throw new Error('Invalid Workshop item.');
   if (downloading.has(String(id))) return downloading.get(String(id));

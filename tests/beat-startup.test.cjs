@@ -2,8 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
-const { BeatMotion } = require('../beat-motion');
-const source = fs.readFileSync(require('node:path').join(__dirname, '../smart-audio.js'), 'utf8');
+const { BeatMotion } = require('../app/beat-motion');
+const source = fs.readFileSync(require('node:path').join(__dirname, '../app/smart-audio.js'), 'utf8');
 
 function page(saved = false) {
   const elements = new Map(), writes = [];

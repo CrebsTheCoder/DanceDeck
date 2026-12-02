@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { NativeRenderer } = require('../native-renderer');
-const { AnimationSync } = require('../animation-sync');
+const { NativeRenderer } = require('../app/native-renderer');
+const { AnimationSync } = require('../app/animation-sync');
 process.env.DANCEDECK_NATIVE_TEST_HIDDEN = '1';
 const host = new NativeRenderer({ executable: path.join(__dirname, 'publish', 'DanceDeck.Renderer.exe'), ffmpeg: require('ffmpeg-static'), toPixels: b => b, toDips: b => b });
 const sync = new AnimationSync();

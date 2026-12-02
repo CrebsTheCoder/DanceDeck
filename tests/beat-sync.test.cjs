@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { AnimationSync } = require('../animation-sync');
-const { RhythmDrive } = require('../rhythm-drive');
+const { AnimationSync } = require('../app/animation-sync');
+const { RhythmDrive } = require('../app/rhythm-drive');
 const actor = fps => ({ fps, nativeFPS: 60, messages: [], isDestroyed: () => false, webContents: { send() {} } });
 function tracked(fps = 0) { const a = actor(fps); a.webContents.send = (name, value) => a.messages.push({ name, value }); return a; }
 

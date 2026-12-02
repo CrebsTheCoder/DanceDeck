@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
-const main = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8');
-const renderer = fs.readFileSync(path.join(__dirname, '../renderer.js'), 'utf8');
+const main = fs.readFileSync(path.join(__dirname, '../app/main.js'), 'utf8');
+const renderer = fs.readFileSync(path.join(__dirname, '../app/renderer.js'), 'utf8');
 
 test('clicking the current tab does not clear or reload the library', () => {
   const context = vm.createContext({ mode: 'local' });

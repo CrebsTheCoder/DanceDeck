@@ -1,5 +1,5 @@
 const path = require('node:path');
-const { NativeRenderer } = require('../native-renderer');
+const { NativeRenderer } = require('../app/native-renderer');
 const host = new NativeRenderer({ executable: path.join(__dirname, 'publish', 'DanceDeck.Renderer.exe'), ffmpeg: require('ffmpeg-static'), toPixels: b => b, toDips: b => b });
 host.on('failure', message => console.error(message));
 (async () => {

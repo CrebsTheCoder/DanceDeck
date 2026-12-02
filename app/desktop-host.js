@@ -42,7 +42,7 @@ readline.createInterface({ input: process.stdin }).on('line', async line => {
       const w = windows.get(m.window); if (!w || w.destroyed) return;
       const event = { sender: w.webContents };
       // No legacy dancer IPC can originate in a library or controls WebView.
-      const allowed = w.page === 'controls.html' ? new Set(['controls-get', 'controls-action']) : new Set(['media-source','media-poster','media-tool','library','startup-get','startup-set','beat-arm','beat-update','beat-settings-get','beat-settings-set','beat-enabled-get','beat-enabled-set','library-configure','library-delete','library-rename','library-modal','add-folder','spawn','stage','workshop-search','workshop-item','download-item']);
+      const allowed = w.page === 'controls.html' ? new Set(['controls-get', 'controls-action']) : new Set(['media-source','media-poster','media-tool','library','startup-get','startup-set','beat-arm','beat-update','beat-settings-get','beat-settings-set','beat-enabled-get','beat-enabled-set','library-configure','library-delete','library-rename','library-modal','add-folder','spawn','stage','workshop-search','workshop-item','download-item','workshop-upload']);
       if (!allowed.has(m.channel)) throw new Error('This window cannot perform that action.');
       try {
         if (m.invoke) { const fn = handlers.get(m.channel); if (!fn) throw new Error('Unknown action.'); const value = await fn(event, ...(m.args || [])); send({ type: 'result', window: w.id, id: m.id, value: rewrite(value) }); }
@@ -139,5 +139,6 @@ const shell = {
   trashItem: file => request('trash', { file }),
   downloadsPath: () => request('downloads-path'),
   openDownloads: () => request('open-downloads'),
+  openWorkshopPage: target => request('open-workshop-page', { target }),
 };
 module.exports = { app, BrowserWindow, ipcMain, screen, Tray, Menu: { buildFromTemplate: v => v }, protocol: { registerSchemesAsPrivileged() {}, handle: (name, fn) => schemes.set(name, fn) }, net: { fetch: localFetch }, dialog, shell, desktopCapturer: {} };

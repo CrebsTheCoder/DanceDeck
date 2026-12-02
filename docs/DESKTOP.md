@@ -45,4 +45,4 @@ The small-fixture memory measurements in the report include the full process tre
 
 An initial comparison on this machine used a single 96×96, 12 FPS APNG, one dancer, and one active preview. WebView2 measured about 412 MB open and 186 MB hidden. Electron measured about 429 MB open and 383 MB hidden (excluding the 9 MB measurement helper). This is a small reduction while open and approximately half the private memory in tray mode. Beat Sync was off for the hidden measurement; leaving it on keeps the analysis view alive. These are individual short runs, not universal performance guarantees.
 
-See README.md for the original feature descriptions and PERFORMANCE.md for native renderer details.
+See [README.md](../README.md) for features and [PERFORMANCE.md](PERFORMANCE.md) for native renderer details.

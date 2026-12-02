@@ -257,7 +257,7 @@ function tab(next) {
     return;
   }
   if (mode === 'steam') beginWorkshop();
-  $('find').hidden = $('sort').hidden = mode === 'local'; notice(''); if (mode === 'local') render();
+  $('workshopUpload').hidden = $('find').hidden = $('sort').hidden = mode === 'local'; notice(''); if (mode === 'local') render();
   run(mode === 'local' ? load : () => searchSteam(1));
 }
 function searchOptions(nextPage) {
@@ -325,4 +325,76 @@ $('renameForm').onsubmit = async event => {
   try { await mutateLibrary(() => window.dance.rename($('renameDialog').dataset.assetId, $('renameValue').value)); $('renameDialog').close(); notice('Renamed.'); }
   catch (error) { $('renameError').textContent = error.message; }
   finally { $('renameSave').disabled = false; }
+};
+
+const workshopDialog = $('workshopDialog');
+const uploadStatus = $('workshopUploadStatus');
+const uploadCall = (...args) => window.dance.workshopUpload(...args);
+let uploadBusy = false, uploadComplete = false;
+function setUploadBusy(busy) {
+  uploadBusy = busy;
+  $('workshopUploadFields').disabled = busy || uploadComplete;
+  $('workshopPublish').disabled = busy;
+  $('workshopClose').disabled = busy;
+  $('workshopAgreement').disabled = busy;
+}
+$('workshopUpload').onclick = () => run(async () => {
+  await uploadCall('reset');
+  uploadComplete = false;
+  $('workshopUploadForm').reset();
+  $('workshopContentName').textContent = 'No animation selected';
+  $('workshopPreviewName').textContent = 'No preview selected';
+  uploadStatus.textContent = '';
+  $('workshopPublish').hidden = false;
+  $('workshopView').hidden = true;
+  $('workshopClose').textContent = 'Cancel';
+  setUploadBusy(false);
+  workshopDialog.showModal();
+  window.dance.libraryModal(true);
+});
+workshopDialog.addEventListener('cancel', event => { if (uploadBusy) event.preventDefault(); });
+workshopDialog.addEventListener('close', () => window.dance.libraryModal(false));
+$('workshopClose').onclick = () => { if (!uploadBusy) workshopDialog.close(); };
+for (const [action, button, label] of [
+  ['content', 'workshopContent', 'workshopContentName'],
+  ['preview', 'workshopPreview', 'workshopPreviewName'],
+]) {
+  $(button).onclick = async () => {
+    setUploadBusy(true);
+    uploadStatus.textContent = '';
+    try {
+      const name = await uploadCall(action);
+      if (name) $(label).textContent = name;
+      if (name && action === 'content' && !$('workshopTitle').value) $('workshopTitle').value = name.replace(/\.[^.]+$/, '').slice(0, 128);
+    } catch (error) { uploadStatus.textContent = error.message; }
+    finally { setUploadBusy(false); $(button).focus(); }
+  };
+}
+for (const [button, action] of [['workshopAgreement', 'agreement'], ['workshopView', 'view']]) {
+  $(button).onclick = async () => {
+    try { await uploadCall(action); }
+    catch (error) { uploadStatus.textContent = error.message; }
+  };
+}
+$('workshopUploadForm').onsubmit = async event => {
+  event.preventDefault();
+  if (uploadBusy || uploadComplete) return;
+  setUploadBusy(true);
+  uploadStatus.textContent = 'Uploading with Steam…';
+  try {
+    const result = await uploadCall('publish', {
+      title: $('workshopTitle').value,
+      description: $('workshopDescription').value,
+      visibility: Number($('workshopVisibility').value),
+    });
+    uploadComplete = true;
+    uploadStatus.textContent = result.needsAgreement
+      ? 'Uploaded. Accept the Steam Workshop Agreement to make the item available.'
+      : 'Uploaded to AnimaEngine’s Workshop.';
+    $('workshopPublish').hidden = true;
+    $('workshopView').hidden = false;
+    $('workshopClose').textContent = 'Done';
+    $('workshopView').focus();
+  } catch (error) { uploadStatus.textContent = error.message; }
+  finally { setUploadBusy(false); }
 };

@@ -211,6 +211,8 @@ Beat Sync analyzes system audio locally. The audio pipeline does not save or upl
 
 ## Build from source
 
+See the [repository map](docs/REPOSITORY.md) for source entry points and the build layout.
+
 You will need **Node.js x64**, the **.NET 10 SDK**, and **NSIS 3** for the Windows installer. Make `makensis.exe` available on `PATH`.
 
 ```powershell
@@ -242,7 +244,7 @@ npm run test:native
 npm run test:desktop
 ```
 
-Build the native renderer before running native checks. The desktop integration check requires a compiled desktop build, an interactive Windows session, and working audio output. It creates isolated test preferences and generated media. See [DESKTOP.md](DESKTOP.md) for the host and build details, and [PERFORMANCE.md](PERFORMANCE.md) for performance notes and measurement limits.
+Build the native renderer before running native checks. The desktop integration check requires a compiled desktop build, an interactive Windows session, and working audio output. It creates isolated test preferences and generated media. See [DESKTOP.md](docs/DESKTOP.md) for the host and build details, and [PERFORMANCE.md](docs/PERFORMANCE.md) for performance notes and measurement limits.
 
 Native decoding uses a bounded frame queue and reusable textures. Sources larger than 2048 pixels on an edge are scaled down to bound decoded frame memory. Actual memory use depends on source size, format, preview preparation, and the number of characters.
 
