@@ -106,7 +106,29 @@ nav .active:hover:not(:disabled){background:#e9563b}
 nav #toolsTab:focus-visible,#toolsPane :is(button,input,select):focus-visible{outline:2px solid #084e98;outline-offset:3px}
 @media(max-width:760px){.tool-grid{grid-template-columns:1fr}.tools-header{align-items:flex-start;flex-wrap:wrap}}
 
-.background-model{margin-top:15px}
+.background-tool{container-type:inline-size}
+.background-field{display:grid;gap:7px;min-width:0}
+.background-model{margin-top:16px}
+.background-tool #backgroundFields{gap:16px}
+.background-options{display:grid;gap:14px}
+.background-tool .background-field select {
+  appearance:none;min-width:0;padding-right:32px;cursor:pointer;
+  background:#fffdf7 url("assets/chevron-down.svg") no-repeat right 10px center/16px;
+  text-overflow:ellipsis;
+}
+.background-tool .tool-file {
+  min-width:0;padding:10px 12px 14px;border:2px dashed #aaa093;border-radius:10px;background:#f5f0e6;
+  flex-wrap:wrap;
+}
+.background-tool .tool-file span{flex:1 1 115px;min-width:0}
+.background-checkbox,.background-color{display:flex;align-items:center;gap:9px}
+.background-color:has(input[hidden]){display:none}
+.background-checkbox input{margin:0;width:16px;height:16px;accent-color:#171717}
+.background-tool #processBackground{width:100%}
+@container (min-width:390px){
+  .background-options{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .background-model{width:calc((100% - 14px)/2)}
+}
 .background-preview{position:relative;display:grid;place-items:center;margin-top:16px;min-height:120px;border:2px solid #171717;border-radius:10px;overflow:hidden;background:repeating-conic-gradient(#e5e1d8 0 25%,#f7f3ea 0 50%) 0/20px 20px}
 .background-preview canvas{display:block;width:auto;height:auto;max-width:100%;max-height:178px}
 .background-preview span{position:absolute;bottom:7px;right:7px;border-radius:5px;background:#171717;color:#fff;padding:3px 6px;font-size:11px}
@@ -116,17 +138,66 @@ nav #toolsTab:focus-visible,#toolsPane :is(button,input,select):focus-visible{ou
 @keyframes background-progress-flow{to{background-position:28px 0}}
 @keyframes background-progress-sweep{from{transform:translateX(-40%)}to{transform:translateX(226%)}}
 @media(prefers-reduced-motion:reduce){.background-progress span,.background-progress.indeterminate span{animation:none;transition:none}}
-#workshopUpload { margin-top: 24px; background: #c7fb65; }
-#workshopUpload:hover, #workshopPublish:hover { background: #fff16b; }
-#workshopDialog { width: min(540px, 90vw); max-height: 90vh; padding: 24px; border: 3px solid #171717; background: #fffdf7; box-shadow: 8px 8px #171717; }
-#workshopDialog::backdrop { background: rgba(23,23,23,.45); }
-#workshopDialog h2 { margin: 0 0 20px; }
-#workshopUploadFields { display: grid; gap: 10px; padding: 0; margin: 0; border: 0; min-width: 0; }
-#workshopUploadFields label { font-size: 13px; font-weight: bold; }
-#workshopUploadFields input, #workshopUploadFields textarea, #workshopUploadFields select { width: 100%; border: 2px solid #171717; background: #fffdf7; padding: 8px; font: inherit; }
-#workshopUploadFields textarea { resize: vertical; }
-#workshopDialog :focus-visible { outline: 2px solid #087bff; outline-offset: 2px; }
-#workshopUploadFields .tool-file { overflow-wrap: anywhere; }
-#workshopUploadStatus { font-size: 14px; }
-#workshopDialog .rename-actions { flex-wrap: wrap; }
-#workshopPublish { background: #c7fb65; }
+#workshopUpload {
+  display:inline-flex;align-items:center;justify-content:center;gap:10px;
+  min-height:44px;padding:11px 16px;font-size:12px;letter-spacing:.04em;background-color:#fff16b;
+  background-image:radial-gradient(#1717171a .7px,transparent 1px);background-size:8px 8px;
+}
+#workshopUpload:hover:not(:disabled){background-color:#fff796}
+.update-settings{display:grid;gap:12px;padding-bottom:12px;border-bottom:2px solid #171717}
+.update-settings label,.update-opt-out{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700}
+.update-settings input,.update-opt-out input{margin:0;accent-color:#171717}
+#updateStatus{margin:0 0 16px;line-height:1.5}
+#viewRelease{background:#c7fb65}
+:is(#workshopDialog,#updateDialog) {
+  width:min(560px,calc(100vw - 40px));max-height:calc(100vh - 40px);padding:0;
+  border:3px solid #171717;border-radius:14px;color:#171717;background:#fffdf7;
+  box-shadow:6px 7px #171717;overflow:hidden;
+}
+#updateDialog{width:min(460px,calc(100vw - 40px))}
+:is(#workshopDialog,#updateDialog)::backdrop{background:#17171770}
+#workshopUploadForm{display:flex;flex-direction:column;max-height:calc(100vh - 46px)}
+.workshop-header {
+  flex:none;padding:16px 22px;border-bottom:2px solid #171717;
+  background:radial-gradient(#17171722 .8px,transparent 1px) 0/8px 8px,
+    linear-gradient(115deg,transparent 55%,#fffdf726 55% 73%,transparent 73%),
+    linear-gradient(110deg,#439bff,#076de3);
+  box-shadow:inset 0 2px #fffdf7;
+}
+.workshop-header h2{margin:0;font-size:23px;letter-spacing:-.025em}
+.workshop-body{min-height:0;overflow-y:auto;padding:18px 22px}
+#workshopUploadFields{display:grid;gap:8px;margin:0;padding:0;border:0;min-width:0}
+#workshopUploadFields label{margin-top:4px;font-size:13px;font-weight:700}
+#workshopUploadFields .tool-file {
+  padding:8px 10px 12px;border:2px dashed #aaa093;border-radius:10px;background:#f5f0e6;
+}
+#workshopDialog button{font-size:13px}
+#workshopUploadFields input,#workshopUploadFields textarea,#workshopUploadFields select {
+  width:100%;border:2px solid #171717;border-radius:9px;background:#fffdf7;padding:8px 11px;font:inherit;
+}
+#workshopUploadFields textarea{resize:vertical}
+#workshopUploadFields select {
+  appearance:none;padding-right:36px;cursor:pointer;
+  background:#eae5db url("assets/chevron-down.svg") no-repeat right 11px center/16px;
+}
+#sort:focus-visible,#workshopDialog :is(input,textarea,select):focus-visible {
+  box-shadow:inset 0 -2px #171717;
+}
+#sort:focus-visible{box-shadow:0 4px #171717,inset 0 -2px #171717}
+#workshopUpload:focus-visible,#workshopDialog button:focus-visible{box-shadow:0 4px #171717,inset 0 -2px #171717}
+#workshopDialog ::selection{color:#171717;background:#fff16b}
+#workshopUploadStatus{margin:12px 0 0;font-size:14px;overflow-wrap:anywhere}
+#workshopUploadStatus:empty{display:none}
+.workshop-actions {
+  flex:none;display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;
+  padding:12px 22px 16px;border-top:2px solid #171717;
+  background:radial-gradient(#17171714 .7px,transparent 1px) 0/8px 8px #f5f0e6;
+}
+#workshopAgreement{margin-right:auto}
+#workshopPublish{background:#c7fb65}
+#workshopPublish:hover:not(:disabled){background:#d5ff8c}
+@media(max-width:760px){
+  .toolbar{flex-wrap:wrap}
+  .toolbar:has(#find:not([hidden])) input{flex-basis:100%}
+  #workshopUpload{margin-left:auto}
+}

@@ -23,8 +23,11 @@
 <label for="beatOffset">TIMING <output id="beatOffsetValue" for="beatOffset">0 ms</output></label>
 <input id="beatOffset" type="range" min="-250" max="250" step="10" value="0" aria-describedby="beatOffsetHelp">
 <small id="beatOffsetHelp">If hits feel late, move right. If early, move left.</small>
+</div><div class="update-settings">
+  <button id="checkUpdates" type="button">CHECK FOR UPDATES</button>
+  <label><input id="hideUpdatePrompt" type="checkbox" disabled> Turn off startup update prompts</label>
 </div><button id="unlock">UNLOCK ALL</button><button id="clear">CLEAR ALL</button></section></details></nav>
-<div id="libraryPane"><button id="workshopUpload" type="button" hidden>Upload to Workshop</button><section class="toolbar"><input id="search" placeholder="Search characters by name…" aria-label="Search characters by name"><select id="sort" aria-label="Workshop order" hidden><option value="recent">Newest</option><option value="popular">Popular · all time</option></select><button id="find" hidden><svg class="button-icon" aria-hidden="true"
+<div id="libraryPane"><section class="toolbar"><input id="search" placeholder="Search characters by name…" aria-label="Search characters by name"><select id="sort" aria-label="Workshop order" hidden><option value="recent">Newest</option><option value="popular">Popular · all time</option></select><button id="find" hidden><svg class="button-icon" aria-hidden="true"
   xmlns="http://www.w3.org/2000/svg"
   width="24"
   height="24"
@@ -38,7 +41,7 @@
   <path d="M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0" />
   <path d="M21 21l-6 -6" />
 </svg>
-<span>SEARCH</span></button></section>
+<span>SEARCH</span></button><button id="workshopUpload" type="button" hidden><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg><span>UPLOAD TO WORKSHOP</span></button></section>
 <div id="notice" role="status" aria-live="polite"></div><section id="grid" class="grid"></section><div id="pager" hidden><button id="previous"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg><span>PREVIOUS</span></button><span id="pageLabel"></span><button id="next"><span>NEXT</span><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg></button></div></div>
 <section id="toolsPane" aria-labelledby="toolsHeading" hidden>
   <header class="tools-header">
@@ -48,7 +51,7 @@
   <div class="tool-grid">
     <section class="tool-card background-tool" aria-labelledby="backgroundHeading">
       <h2 id="backgroundHeading">Background remover</h2>
-      <div class="tool-options background-model">
+      <div class="background-field background-model">
         <label for="backgroundModel">AI model</label>
         <select id="backgroundModel">
           <option value="general" data-download-size="192">General (BiRefNet Lite)</option>
@@ -63,26 +66,28 @@
       <form id="backgroundForm" hidden>
         <fieldset id="backgroundFields">
           <div class="tool-file"><button id="pickSource" type="button">CHOOSE VIDEO</button><span id="sourceName">No video selected</span></div>
-          <label for="backgroundMode">Output background</label>
-          <div class="tool-options">
-            <select id="backgroundMode">
-              <option value="transparent">Transparent WebM</option>
-              <option value="apng">Transparent APNG (very large, short clips)</option>
-              <option value="color">Solid color MP4</option>
-              <option value="image">Image background MP4</option>
-              <option value="video">Looping video background MP4</option>
-            </select>
-            <input id="backgroundColor" type="color" aria-label="Background color" value="#00ff00" hidden>
+          <div class="background-options">
+            <div class="background-field">
+              <label for="backgroundMode">Output background</label>
+              <select id="backgroundMode">
+                <option value="transparent">Transparent WebM</option>
+                <option value="apng">Transparent APNG (very large, short clips)</option>
+                <option value="color">Solid color MP4</option>
+                <option value="image">Image background MP4</option>
+                <option value="video">Video background MP4</option>
+              </select>
+            </div>
+            <div class="background-field">
+              <label for="backgroundSpeed">Processing</label>
+              <select id="backgroundSpeed">
+                <option value="quality">Quality</option>
+                <option value="fast">Fast (less precise in motion)</option>
+              </select>
+            </div>
           </div>
-          <div class="tool-options">
-            <label for="backgroundSpeed">Processing</label>
-            <select id="backgroundSpeed">
-              <option value="quality">Quality</option>
-              <option value="fast">Fast (less precise in motion)</option>
-            </select>
-          </div>
-          <label><input id="cleanStripes" type="checkbox"> Remove moving diagonal stripes</label>
+          <label class="background-color"><input id="backgroundColor" type="color" aria-label="Background color" value="#00ff00" hidden>Background color</label>
           <div id="replacementPicker" class="tool-file" hidden><button id="pickReplacement" type="button">CHOOSE BACKGROUND</button><span id="replacementName"></span></div>
+          <label class="background-checkbox"><input id="cleanStripes" type="checkbox"> Remove moving diagonal stripes</label>
           <button id="processBackground" class="tool-primary" type="submit" disabled>REMOVE BACKGROUND</button>
         </fieldset>
       </form>
@@ -116,8 +121,14 @@
 </section>
 </main><dialog id="renameDialog"><form id="renameForm"><h2>RENAME ANIMATION</h2><label for="renameValue">Name</label><input id="renameValue" type="text" maxlength="120" required autocomplete="off"><div id="renameError" role="status"></div><div class="rename-actions"><button id="renameCancel" type="button">CANCEL</button><button id="renameSave" type="submit">SAVE NAME</button></div></form></dialog><dialog id="workshopDialog" aria-labelledby="workshopUploadHeading">
   <form id="workshopUploadForm">
-    <h2 id="workshopUploadHeading">Upload to Workshop</h2>
+    <header class="workshop-header"><h2 id="workshopUploadHeading">Upload to Workshop</h2></header>
+    <div class="workshop-body">
     <fieldset id="workshopUploadFields">
+      <label for="workshopMode">Publish mode</label>
+      <select id="workshopMode"><option value="new">Create new item</option><option value="update">Update existing item</option></select>
+      <label for="workshopItemId" hidden>Existing Workshop ID</label>
+      <input id="workshopItemId" inputmode="numeric" pattern="[0-9]{1,20}" maxlength="20" autocomplete="off" placeholder="Digits after id= in the Steam URL" aria-describedby="workshopUpdateHelp" hidden>
+      <p id="workshopUpdateHelp" class="tool-hint" hidden>Choose files and fill in fields you want to replace. Leave other fields blank or set to Keep current.</p>
       <div class="tool-file"><button id="workshopContent" type="button">Choose animation</button><span id="workshopContentName">No animation selected</span></div>
       <div class="tool-file"><button id="workshopPreview" type="button">Choose preview</button><span id="workshopPreviewName">No preview selected</span></div>
       <label for="workshopTitle">Title</label>
@@ -125,16 +136,27 @@
       <label for="workshopDescription">Description</label>
       <textarea id="workshopDescription" rows="4" maxlength="7999"></textarea>
       <label for="workshopVisibility">Visibility</label>
-      <select id="workshopVisibility"><option value="0">Public</option><option value="1">Friends only</option><option value="2" selected>Private</option><option value="3">Unlisted</option></select>
+      <select id="workshopVisibility"><option value="" hidden>Keep current</option><option value="0">Public</option><option value="1">Friends only</option><option value="2" selected>Private</option><option value="3">Unlisted</option></select>
     </fieldset>
     <p id="workshopUploadStatus" role="status"></p>
-    <button id="workshopAgreement" type="button">Steam Workshop Agreement</button>
-    <div class="rename-actions">
+    </div>
+    <footer class="workshop-actions">
+      <button id="workshopAgreement" type="button">Steam Workshop Agreement</button>
       <button id="workshopView" type="button" hidden>View on Steam</button>
       <button id="workshopClose" type="button">Cancel</button>
       <button id="workshopPublish" type="submit">Upload</button>
-    </div>
+    </footer>
   </form>
+</dialog><dialog id="updateDialog" aria-labelledby="updateHeading">
+  <header class="workshop-header"><h2 id="updateHeading">Dance Deck updates</h2></header>
+  <div class="workshop-body">
+    <p id="updateStatus" role="status"></p>
+    <label class="update-opt-out"><input id="hideUpdatePromptDialog" type="checkbox" disabled> Turn off startup update prompts</label>
+  </div>
+  <footer class="workshop-actions">
+    <form method="dialog"><button type="submit">Close</button></form>
+    <button id="viewRelease" type="button" hidden>View release</button>
+  </footer>
 </dialog><script src="beat-motion.js"></script><script src="beat-clock.js"></script><script src="gpu-presenter.js"></script><script src="player.js"></script><script src="renderer.js"></script><script src="tools-panel.js"></script><script src="rhythm-drive.js"></script><script src="smart-audio.js"></script></body></html>
 
 

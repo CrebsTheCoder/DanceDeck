@@ -303,7 +303,10 @@ document.addEventListener('keydown', event => { if (event.key === 'Escape') $('s
 window.dance.onPrepareProgress(data => updateProgress(data.id, data.progress, true));
 window.dance.onDownloadProgress(data => { if (activeDownloads.has(data.id)) { const percent = data.message.match(/(\d+)%/); if (percent) updateProgress(data.id, Number(percent[1]) / 100, false); notice(`${activeDownloads.size} downloading \u00b7 ${data.message}`); } });
 window.addEventListener('focus', () => { if (mode === 'local') run(() => load(true)); });
-window.dance.onLibraryHidden(setLibraryPaused);
+window.dance.onLibraryHidden(hidden => {
+  setLibraryPaused(hidden);
+  if (!hidden) checkStartupUpdate();
+});
 window.dance.onNativeError(message => notice(message));
 document.addEventListener('visibilitychange', () => setLibraryPaused(document.hidden));
 window.addEventListener('focus', () => setLibraryPaused(false));
@@ -318,6 +321,72 @@ $('startup').onchange = async () => {
 };
 $('settings').addEventListener('toggle', () => { if ($('settings').open) run(readStartup); });
 run(readStartup);
+const updateDialog = $('updateDialog');
+const updateStatus = $('updateStatus');
+const updatePreferences = [$('hideUpdatePrompt'), $('hideUpdatePromptDialog')];
+const viewRelease = $('viewRelease');
+let startupUpdatePending = false, startupUpdate, releaseTag = '';
+function renderUpdate(result) {
+  releaseTag = result?.available ? result.tag : '';
+  viewRelease.hidden = !releaseTag;
+  updateStatus.textContent = !result ? 'Checking GitHub for a release…'
+    : result.available ? `Dance Deck ${result.tag} is available. You have ${result.currentVersion}.`
+      : `You’re up to date. Installed version ${result.currentVersion}. Latest release ${result.tag}.`;
+}
+function applyUpdatePreference(hidden) {
+  for (const input of updatePreferences) {
+    input.checked = hidden;
+    input.disabled = false;
+  }
+  if (hidden) startupUpdate = null;
+}
+async function checkStartupUpdate() {
+  if (startupUpdatePending || document.hidden || libraryHidden) return;
+  if (startupUpdate?.available) {
+    if (document.querySelector('dialog[open]')) return;
+    renderUpdate(startupUpdate);
+    startupUpdate = null;
+    updateDialog.showModal();
+    return;
+  }
+  startupUpdatePending = true;
+  try { startupUpdate = await window.dance.updates('startup'); }
+  catch { return; }
+  finally { startupUpdatePending = false; }
+  if (startupUpdate?.available) void checkStartupUpdate();
+}
+window.addEventListener('focus', checkStartupUpdate);
+document.addEventListener('visibilitychange', checkStartupUpdate);
+document.addEventListener('close', event => {
+  if (event.target instanceof HTMLDialogElement && startupUpdate?.available) void checkStartupUpdate();
+}, true);
+for (const input of updatePreferences) input.onchange = async () => {
+  const hidden = input.checked;
+  for (const preference of updatePreferences) preference.disabled = true;
+  try { applyUpdatePreference(await window.dance.updates('set-preference', hidden)); }
+  catch {
+    applyUpdatePreference(!hidden);
+    const message = 'Could not save the update preference.';
+    if (updateDialog.open) updateStatus.textContent = message;
+    else notice(message);
+  }
+};
+$('checkUpdates').onclick = async () => {
+  $('settings').open = false;
+  renderUpdate(null);
+  updateDialog.showModal();
+  try {
+    const result = await window.dance.updates('check');
+    startupUpdate = null;
+    renderUpdate(result);
+  } catch (error) {
+    updateStatus.textContent = `Could not check for updates. ${error.message}`;
+    viewRelease.hidden = false;
+  }
+};
+viewRelease.onclick = () => run(() => window.dance.updates('open-release', releaseTag));
+window.dance.updates('preference').then(applyUpdatePreference).catch(() => {});
+void checkStartupUpdate();
 $('renameCancel').onclick = () => $('renameDialog').close();
 $('renameDialog').addEventListener('close', () => window.dance.libraryModal(false));
 $('renameForm').onsubmit = async event => {
@@ -330,7 +399,22 @@ $('renameForm').onsubmit = async event => {
 const workshopDialog = $('workshopDialog');
 const uploadStatus = $('workshopUploadStatus');
 const uploadCall = (...args) => window.dance.workshopUpload(...args);
-let uploadBusy = false, uploadComplete = false;
+let uploadBusy = false, uploadComplete = false, suggestedWorkshopTitle = '';
+const workshopMode = $('workshopMode');
+const workshopId = $('workshopItemId');
+const workshopVisibility = $('workshopVisibility');
+function syncWorkshopMode() {
+  const updating = workshopMode.value === 'update';
+  workshopId.labels[0].hidden = workshopId.hidden = $('workshopUpdateHelp').hidden = !updating;
+  workshopId.required = updating;
+  const title = $('workshopTitle');
+  if (updating && title.value === suggestedWorkshopTitle) title.value = '';
+  title.required = !updating;
+  workshopVisibility.options[0].hidden = !updating;
+  workshopVisibility.value = updating ? '' : '2';
+  $('workshopPublish').textContent = updating ? 'Update' : 'Upload';
+}
+workshopMode.onchange = syncWorkshopMode;
 function setUploadBusy(busy) {
   uploadBusy = busy;
   $('workshopUploadFields').disabled = busy || uploadComplete;
@@ -342,6 +426,8 @@ $('workshopUpload').onclick = () => run(async () => {
   await uploadCall('reset');
   uploadComplete = false;
   $('workshopUploadForm').reset();
+  suggestedWorkshopTitle = '';
+  syncWorkshopMode();
   $('workshopContentName').textContent = 'No animation selected';
   $('workshopPreviewName').textContent = 'No preview selected';
   uploadStatus.textContent = '';
@@ -350,10 +436,8 @@ $('workshopUpload').onclick = () => run(async () => {
   $('workshopClose').textContent = 'Cancel';
   setUploadBusy(false);
   workshopDialog.showModal();
-  window.dance.libraryModal(true);
 });
 workshopDialog.addEventListener('cancel', event => { if (uploadBusy) event.preventDefault(); });
-workshopDialog.addEventListener('close', () => window.dance.libraryModal(false));
 $('workshopClose').onclick = () => { if (!uploadBusy) workshopDialog.close(); };
 for (const [action, button, label] of [
   ['content', 'workshopContent', 'workshopContentName'],
@@ -365,7 +449,10 @@ for (const [action, button, label] of [
     try {
       const name = await uploadCall(action);
       if (name) $(label).textContent = name;
-      if (name && action === 'content' && !$('workshopTitle').value) $('workshopTitle').value = name.replace(/\.[^.]+$/, '').slice(0, 128);
+      if (name && action === 'content' && workshopMode.value === 'new' && !$('workshopTitle').value) {
+        suggestedWorkshopTitle = name.replace(/\.[^.]+$/, '').slice(0, 128);
+        $('workshopTitle').value = suggestedWorkshopTitle;
+      }
     } catch (error) { uploadStatus.textContent = error.message; }
     finally { setUploadBusy(false); $(button).focus(); }
   };
@@ -379,18 +466,20 @@ for (const [button, action] of [['workshopAgreement', 'agreement'], ['workshopVi
 $('workshopUploadForm').onsubmit = async event => {
   event.preventDefault();
   if (uploadBusy || uploadComplete) return;
+  const updating = workshopMode.value === 'update';
   setUploadBusy(true);
-  uploadStatus.textContent = 'Uploading with Steam…';
+  uploadStatus.textContent = updating ? 'Updating with Steam…' : 'Uploading with Steam…';
   try {
-    const result = await uploadCall('publish', {
+    const result = await uploadCall(updating ? 'update' : 'publish', {
+      id: workshopId.value,
       title: $('workshopTitle').value,
       description: $('workshopDescription').value,
-      visibility: Number($('workshopVisibility').value),
+      visibility: workshopVisibility.value === '' ? null : Number(workshopVisibility.value),
     });
     uploadComplete = true;
     uploadStatus.textContent = result.needsAgreement
       ? 'Uploaded. Accept the Steam Workshop Agreement to make the item available.'
-      : 'Uploaded to AnimaEngine’s Workshop.';
+      : updating ? 'Workshop item updated.' : 'Uploaded to AnimaEngine’s Workshop.';
     $('workshopPublish').hidden = true;
     $('workshopView').hidden = false;
     $('workshopClose').textContent = 'Done';

@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain, dialog, screen, protocol, net, Tray, Menu, desktopCapturer, shell } = require('./desktop-host');
 const { parseWorkshopPage } = require('./workshop');
+const { checkForUpdate } = require('./release-update');
 const { downloadWithSteam, uploadWithSteam } = require('./steam-client');
 const { MediaCache } = require('./media-cache');
 const { NativeRenderer } = require('./native-renderer');
@@ -70,6 +71,31 @@ if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', (_, argv) => { if (!argv.includes('--startup') && main && !main.isDestroyed()) { main.show(); main.restore(); main.focus(); } });
 function startupOptions() { return { name: 'Dance Deck', path: process.env.DANCEDECK_DESKTOP_EXE || process.execPath, args: app.isPackaged ? ['--startup'] : [`"${app.getAppPath()}"`, '--startup'] }; }
 function startupState() { return readStartup(startupOptions()); }
+let startupUpdateChecked = false, releaseCheck;
+ipcMain.handle('app-updates', async (event, action, value) => {
+  if (!main || event.sender !== main.webContents) return;
+  if (action === 'preference') return settings.hideUpdatePrompt === true;
+  if (action === 'set-preference' && typeof value === 'boolean') {
+    settings.hideUpdatePrompt = value;
+    await save();
+    return value;
+  }
+  if (action === 'open-release' && typeof value === 'string') return shell.openReleasePage(value);
+  if (action === 'startup') {
+    if (startupUpdateChecked || settings.hideUpdatePrompt || !main.isVisible() || main.isMinimized() || process.argv.includes('--self-test')) return null;
+    startupUpdateChecked = true;
+  } else if (action !== 'check') return;
+  releaseCheck ??= (async () => {
+    const manifest = await fs.readFile(path.join(__dirname, 'package.json'), 'utf8')
+      .catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+        return fs.readFile(path.join(__dirname, '..', 'package.json'), 'utf8');
+      });
+    return checkForUpdate(JSON.parse(manifest).version, net.fetch);
+  })().finally(() => { releaseCheck = null; });
+  const result = await releaseCheck;
+  return action === 'startup' && settings.hideUpdatePrompt ? null : result;
+});
 ipcMain.handle('startup-get', () => startupState());
 ipcMain.handle('startup-set', async (_, enabled) => {
   if (typeof enabled !== 'boolean') throw new Error('Invalid startup setting.');
@@ -516,22 +542,44 @@ ipcMain.handle('workshop-upload', async (event, action, input) => {
       workshopUpload[action] = file;
       return path.basename(file);
     }
-    if (action !== 'publish' || workshopUpload.published) throw new Error('Open a new Workshop upload form.');
+    const updating = action === 'update';
+    if ((!updating && action !== 'publish') || workshopUpload.published) throw new Error('Open a new Workshop upload form.');
+    let draft = workshopUpload;
+    if (updating) {
+      if (typeof input?.id !== 'string' || !/^\d{1,20}$/.test(input.id)) throw new Error('Enter a valid Workshop item ID.');
+      const id = BigInt(input.id);
+      if (id === 0n || id > 0xffffffffffffffffn) throw new Error('Enter a valid Workshop item ID.');
+      draft = { id };
+    }
     const title = typeof input?.title === 'string' ? input.title.trim() : '';
     const description = typeof input?.description === 'string' ? input.description.trim() : '';
     const visibility = input?.visibility;
-    if (!title || Buffer.byteLength(title) >= 129) throw new Error('Use a title of up to 128 UTF-8 bytes.');
+    if ((!updating && !title) || Buffer.byteLength(title) >= 129) throw new Error('Use a title of up to 128 UTF-8 bytes.');
     if (Buffer.byteLength(description) >= 8000) throw new Error('Use a description shorter than 8,000 UTF-8 bytes.');
-    if (![0, 1, 2, 3].includes(visibility)) throw new Error('Choose a visibility setting.');
-    await validateWorkshopFile(workshopUpload.content, formats);
-    await validateWorkshopFile(workshopUpload.preview, workshopPreviews, 999999);
-    staging = await fs.mkdtemp(path.join(sessionCache, 'workshop-'));
-    const folder = path.join(staging, 'content');
-    const preview = path.join(staging, path.basename(workshopUpload.preview));
-    await fs.mkdir(folder);
-    await fs.copyFile(workshopUpload.content, path.join(folder, path.basename(workshopUpload.content)));
-    await fs.copyFile(workshopUpload.preview, preview);
-    const result = await uploadWithSteam({ folder, preview, title, description, visibility }, workshopUpload);
+    if (!(updating && visibility === null) && ![0, 1, 2, 3].includes(visibility)) throw new Error('Choose a visibility setting.');
+    const { content, preview: previewSource } = workshopUpload;
+    if (!updating || content) await validateWorkshopFile(content, formats);
+    if (!updating || previewSource) await validateWorkshopFile(previewSource, workshopPreviews, 999999);
+    if (updating && !content && !previewSource && !title && !description && visibility === null) {
+      throw new Error('Choose at least one field or file to update.');
+    }
+    let folder, preview;
+    if (content || previewSource) staging = await fs.mkdtemp(path.join(sessionCache, 'workshop-'));
+    if (content) {
+      folder = path.join(staging, 'content');
+      await fs.mkdir(folder);
+      await fs.copyFile(content, path.join(folder, path.basename(content)));
+    }
+    if (previewSource) {
+      preview = path.join(staging, path.basename(previewSource));
+      await fs.copyFile(previewSource, preview);
+    }
+    const result = await uploadWithSteam({
+      folder, preview, title: title || undefined,
+      description: updating && !description ? undefined : description,
+      visibility,
+    }, draft);
+    workshopUpload.id = draft.id;
     workshopUpload.published = true;
     return result;
   } finally {

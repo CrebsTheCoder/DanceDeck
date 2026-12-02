@@ -104,6 +104,12 @@ internal sealed class DesktopApp : ApplicationContext
                         Process.Start(new ProcessStartInfo(downloads) { UseShellExecute = true });
                     result = downloads;
                     break;
+                case "open-release-page":
+                    string releaseTag = m.GetProperty("tag").GetString() ?? "";
+                    string releasePage = "https://github.com/CrebsTheCoder/DanceDeck/releases";
+                    if (releaseTag.Length > 0) releasePage += "/tag/" + Uri.EscapeDataString(releaseTag);
+                    Process.Start(new ProcessStartInfo(releasePage) { UseShellExecute = true });
+                    break;
                 case "open-workshop-page":
                     string target = m.GetProperty("target").GetString()!;
                     string workshopUrl = target == "agreement" ? "https://steamcommunity.com/sharedfiles/workshoplegalagreement"

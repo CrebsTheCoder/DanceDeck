@@ -80,7 +80,7 @@ async function uploadWithSteam({ folder, preview, title, description, visibility
     ['Visibility', 'int', visibility],
     ['Content', 'const char *', folder],
     ['Preview', 'const char *', preview],
-  ].map(([name, type, value]) => ({ name, value, set: lib.func(`bool SteamAPI_ISteamUGC_SetItem${name}(void *self, uint64_t update, ${type} value)`) }));
+  ].filter(([, , value]) => value != null).map(([name, type, value]) => ({ name, value, set: lib.func(`bool SteamAPI_ISteamUGC_SetItem${name}(void *self, uint64_t update, ${type} value)`) }));
   // Steam's Windows callbacks use 8-byte packing. IDs must stay 64-bit.
   if (!draft.id) {
     const created = await waitForSteamResult(utils, completed, readResult, create(ugc, 3474900, 0), 3403, 24);
