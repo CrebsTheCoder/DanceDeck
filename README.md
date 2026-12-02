@@ -67,7 +67,7 @@ If you are building locally, the installer is generated at `releases/Dance Deck 
 
 ## Showcases
 
-Screenshots show the current Windows app. My Library and Character Controls use demo animations. Workshop previews belong to their respective creators.
+Screenshots show the current Windows app. My Library and Character Controls show the current setup of the project maintainer. Character art and Workshop previews belong to their respective creators.
 
 ### My Library
 
