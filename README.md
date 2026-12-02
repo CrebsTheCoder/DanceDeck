@@ -67,7 +67,7 @@ If you are building locally, the installer is generated at `releases/Dance Deck 
 
 ## Showcases
 
-Screenshots below were provided by the project maintainer from the running Windows app. Character art and Workshop previews belong to their respective creators and are shown as examples, not bundled content.
+Screenshots show the current Windows app. My Library and Character Controls use demo animations. Workshop previews belong to their respective creators.
 
 ### My Library
 
@@ -87,7 +87,7 @@ Use a card's **⋯** menu to configure the animation, rename its library label, 
 Search by name, browse 30 items per page, and switch between **Newest** and **Popular · all time**. Cards show subscriber counts and pack sizes when Steam supplies them. Downloads show a waiting state until Steam reports a measurable percentage.
 
 <p align="center">
-  <img src="assets/screenshots/workshop.png" alt="Workshop browser with preview images, subscriber counts, pack sizes, sorting, and Download buttons" width="800">
+  <img src="assets/screenshots/workshop.png" alt="Workshop browser with preview images, sorting, Download buttons, and the Upload to Workshop toolbar button" width="800">
 </p>
 
 Successful result pages are saved between launches. Opening a cached page shows it first, then checks Steam in the background. While Workshop is visible and focused, the app also checks roughly once a minute. Unchanged results stay in place; a failed background check leaves the cached page available. Up to 40 query, sort, and page combinations are retained.
@@ -188,6 +188,10 @@ When Beat Sync is off, a hidden library releases its WebView after about ten sec
 | Animated images | `.gif`, `.apng`, animated `.webp` |
 | Still images | `.png`, still `.webp` |
 | Muted looping video | `.mp4`, `.m4v`, `.webm` |
+
+<p align="center">
+  <img src="assets/screenshots/tools.png" alt="Tools tab with the Background remover and Video downloader side by side" width="800">
+</p>
 
 Playback uses the background in the supplied file. To make a cutout from an opaque video, open **Tools → AI video background remover**. Choose **General (BiRefNet Lite)**, **Detailed (BEN2)**, or **Anime (IS-Net)**, click **Download & Set Up** for that model, then choose a video. Anime is trained on illustrated characters. General can retain props that Anime drops. Enable **Remove moving diagonal stripes** for diagonal stripes. The guide replaces detected stripe pixels with solid gray in the AI input and refreshes the mask on each guided frame. The export uses the original foreground colors. BEN2 with the stripe guide can retain more detail in crowded animation, with longer processing times. **Quality** updates the mask more often. **Fast** keeps the source frame rate and reuses masks across more frames, which can soften or misalign fast-moving edges. The tool uses your GPU (with a CPU fallback), shows the latest processed frame and an estimated time left, and saves a transparent WebM, a transparent APNG, or an MP4 with a replacement background in Downloads. WebM transparency needs a player that supports it (Chrome, Edge, Dance Deck); other players show the cut-out on black. APNG stores every frame as a full image, so a 1080p clip can run to hundreds of megabytes — use WebM unless you need an image format.
 
