@@ -28,6 +28,11 @@ if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notm
     throw 'The WebView2 bootstrapper must have a valid Microsoft signature. Remove it and retry the download.'
 }
 New-Item -ItemType Directory -Force -Path 'releases' | Out-Null
-& $compilerPath /V2 'installer/DanceDeck.nsi'
+$manifest = Get-Content -Raw -LiteralPath 'build-webview2/app/package.json' | ConvertFrom-Json
+$version = $manifest.version
+if ($version -notmatch '^\d+\.\d+\.\d+$') {
+    throw 'The desktop build must provide a three-part app version.'
+}
+& $compilerPath /V2 "/DAPP_VERSION=$version" 'installer/DanceDeck.nsi'
 if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
 Write-Host 'Built releases/Dance Deck Setup.exe'

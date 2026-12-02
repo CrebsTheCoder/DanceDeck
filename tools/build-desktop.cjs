@@ -1,4 +1,5 @@
 const fs = require('node:fs');
+const appPackage = require('../package.json');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
@@ -6,7 +7,7 @@ const source = path.join(root, 'app');
 const output = path.join(root, 'build-webview2');
 function run(exe, args) { execFileSync(exe, args, { cwd: root, stdio: 'inherit', windowsHide: true }); }
 run('dotnet', ['publish', 'native/DanceDeck.Renderer.csproj', '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '-o', 'native/publish', '--no-restore', '-p:NuGetAudit=false']);
-run('dotnet', ['publish', 'desktop/DanceDeck.Desktop.csproj', '-c', 'Release', '-o', output, '--no-restore']);
+run('dotnet', ['publish', 'desktop/DanceDeck.Desktop.csproj', '-c', 'Release', '-o', output, '--no-restore', `-p:Version=${appPackage.version}`]);
 fs.mkdirSync(path.join(output, 'app'), { recursive: true }); fs.mkdirSync(path.join(output, 'runtime'), { recursive: true });
 run('rustc', ['--edition', '2024', '--crate-type', 'cdylib', '-O',
   'native/edge-matte.rs', '-o', path.join(output, 'app', 'edge-matte.dll')]);
@@ -15,7 +16,6 @@ for (const file of ['dancer.js', 'dancer.html', 'dancer.css', 'preload.js']) {
   fs.rmSync(path.join(output, 'app', file), { force: true });
 }
 fs.cpSync(source, path.join(output, 'app'), { recursive: true });
-const appPackage = require('../package.json');
 appPackage.main = 'desktop-entry.cjs';
 fs.writeFileSync(path.join(output, 'app', 'package.json'), JSON.stringify(appPackage, null, 2) + '\n');
 fs.cpSync(path.join(root, 'assets'), path.join(output, 'app', 'assets'), { recursive: true });

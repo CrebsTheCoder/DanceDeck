@@ -3,6 +3,11 @@ Unicode true
 !define MUI_ICON "..\assets\icon.ico"
 !define MUI_UNICON "..\assets\icon.ico"
 Name "Dance Deck"
+VIProductVersion "${APP_VERSION}.0"
+VIAddVersionKey "ProductName" "Dance Deck"
+VIAddVersionKey "FileDescription" "Dance Deck Setup"
+VIAddVersionKey "FileVersion" "${APP_VERSION}"
+VIAddVersionKey "ProductVersion" "${APP_VERSION}"
 OutFile "..\releases\Dance Deck Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\DanceDeck-WebView2"
 RequestExecutionLevel user
@@ -40,7 +45,7 @@ Section "Dance Deck"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DanceDeck-WebView2" "DisplayName" "Dance Deck"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DanceDeck-WebView2" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DanceDeck-WebView2" "DisplayIcon" "$INSTDIR\Dance Deck.exe"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DanceDeck-WebView2" "DisplayVersion" "2.0.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DanceDeck-WebView2" "DisplayVersion" "${APP_VERSION}"
   ; Preserve an existing startup choice while pointing it at the new shell.
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Dance Deck"
   StrCmp $0 "" +2 0
