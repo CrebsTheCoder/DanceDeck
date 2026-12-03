@@ -14,14 +14,16 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const crypto = require('node:crypto');
+const nativeUI = process.env.DANCEDECK_NATIVE_UI === '1';
 const formats = new Set(['.gif', '.apng', '.webp', '.png', '.mp4', '.webm', '.m4v']);
 const assets = new Map(), dancers = new Map();
+protocol.setAssetResolver(id => assets.get(id));
 const assetInfo = new Map(), hashJobs = new Map(), deleteJobs = new Map();
 let indexDirty = false, libraryModal = false;
 const workshopMetadata = new Map();
 const downloading = new Map(), workshopRequests = new Map();
 let main, settings, settingsPath, mediaCache, nativeRenderer;
-function protectNativeUI() { nativeRenderer?.protect([libraryModal ? main : null, controlWindow]); }
+function protectNativeUI() { nativeRenderer?.protect([libraryModal && !nativeUI ? main : null, controlWindow]); }
 let controlWindow, controlTarget, controlAssetId, tray, quitting = false;
 let saveQueue = Promise.resolve();
 let restoringStage = false;
@@ -53,7 +55,7 @@ ipcMain.on('beat-update', (event, value) => {
 });
 const appIcon = path.join(__dirname, 'assets', 'icon.ico');
 const animationSync = new AnimationSync();
-const workshop = 'C:\\Program Files (x86)\\Steam\\steamapps\\workshop\\content\\3474900';
+const workshop = process.platform === 'win32' ? 'C:\\Program Files (x86)\\Steam\\steamapps\\workshop\\content\\3474900' : null;
 // Isolate Chromium's disposable caches from older/running app versions and
 // elevated profiles, while keeping preferences in the existing userData path.
 const sessionCache = path.join(app.getPath('temp'), 'DanceDeck-cache', String(process.pid));
@@ -133,7 +135,14 @@ async function fileHash(info) {
 }
 function removed(id) {
   const info = assetInfo.get(id);
-  return !!(settings.hiddenAssets.includes(id) || (info && (settings.deletedPaths[info.key] || (info.hash && settings.deletedContents.includes(info.hash)))));
+  return !!(settings.hiddenAssets.includes(id) || (info && (settings.deletedPaths[info.key] || (!isImported(info) && info.hash && settings.deletedContents.includes(info.hash)))));
+}
+function importFolders() {
+  const profile = path.dirname(settingsPath);
+  return ['Imported Media', 'Imported GIFs'].map(name => path.join(profile, name));
+}
+function isImported(info) {
+  return importFolders().some(folder => info.key.startsWith(folder.toLowerCase() + path.sep));
 }
 function displayName(id) { const file = assets.get(id); return settings.labels[id] || (file ? path.basename(file, path.extname(file)) : 'Animation'); }
 function preferences(id) { return { size: 260, fps: 0, opacity: 1, flipX: false, flipY: false, ...settings.animations?.[id] }; }
@@ -172,7 +181,7 @@ async function scan(folder, depth = 0) {
   return result;
 }
 async function library() {
-  const items = (await Promise.all(settings.folders.map(f => scan(f)))).flat();
+  const items = (await Promise.all([...settings.folders, ...importFolders()].map(f => scan(f)))).flat();
   const unique = [...new Map(items.map(i => [i.id, i])).values()];
   if (settings.deletedContents.length) for (const item of unique) { const info = assetInfo.get(item.id); info.hash = await fileHash(info); }
   if (indexDirty) { indexDirty = false; await save(); }
@@ -236,15 +245,15 @@ app.whenReady().then(async () => {
     for (const pref of Object.values(settings.animations)) if (pref.fps === 45) pref.fps = 0;
     settings.originalTimingMigration = true; await save();
   }
-  if (process.env.DANCEDECK_TEST_LIBRARY_ONLY !== '1' && !settings.folders.includes(workshop)) settings.folders.push(workshop);
+  if (workshop && process.env.DANCEDECK_TEST_LIBRARY_ONLY !== '1' && !settings.folders.includes(workshop)) settings.folders.push(workshop);
   protocol.handle('dance-asset', async request => {
     const id = new URL(request.url).pathname.slice(1), file = assets.get(id);
     if (!file) return new Response('Not found', { status: 404 });
     const response = await net.fetch(pathToFileURL(file).href, { headers: request.headers.has('range') ? { Range: request.headers.get('range') } : {} });
     const headers = new Headers(response.headers);
     headers.set('Access-Control-Allow-Origin', '*');
-    const videoType = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm' }[path.extname(file).toLowerCase()];
-    if (videoType) headers.set('Content-Type', videoType);
+    const mediaType = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.webp': 'image/webp' }[path.extname(file).toLowerCase()];
+    if (mediaType) headers.set('Content-Type', mediaType);
     return new Response(response.body, { status: response.status, headers });
   });
   main = new BrowserWindow({ show: !process.argv.includes('--startup'), icon: appIcon, width: 1220, height: 850, minWidth: 820, minHeight: 600, backgroundColor: '#f5f0e6', autoHideMenuBar: true });
@@ -294,11 +303,16 @@ const paused = !main.isVisible() || main.isMinimized();
   }
   await libraryLoaded;
 });
-function mediaURL(file) { const id = digest(file.toLowerCase()); assets.set(id, file); return `dance-asset://media/${id}`; }
-async function mediaSource(id, preview = false, edge = 4096) {
+function mediaURL(file) {
+  if (nativeUI) return pathToFileURL(file).href;
+  const id = digest(file.toLowerCase()); assets.set(id, file); return `dance-asset://media/${id}`;
+}
+async function mediaSource(id, preview = false, edge) {
   if (!assets.has(id) || removed(id)) throw new Error('Animation unavailable.');
-  const media = await mediaCache.playback(assets.get(id), preview, Number.isFinite(edge) ? edge : 4096);
-  return media ? { ...media, file: undefined, url: mediaURL(media.file) } : null;
+  const file = assets.get(id);
+  const media = preview ? await mediaCache.preview(file, preferences(id).fps, nativeUI && edge === 256 ? edge : 176)
+    : await mediaCache.playback(file, Number.isFinite(edge) ? edge : 4096);
+  return { ...media, file: undefined, url: mediaURL(media.file) };
 }
 ipcMain.handle('media-source', (_, id, preview, edge) => mediaSource(id, !!preview, edge));
 ipcMain.handle('media-tool', async (event, action, value) => {
@@ -354,6 +368,7 @@ ipcMain.handle('add-folder', async () => {
   return library();
 });
 async function spawnDancer(id, restored) {
+  if (process.platform !== 'win32') throw new Error('Desktop characters currently require Windows.');
   if (!assets.has(id) || removed(id)) throw new Error('Refresh the library and try again.');
   if (dancers.size >= 16) throw new Error('The stage is full! Remove a dancer first.');
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
@@ -400,7 +415,7 @@ function lockDancer(w, locked) {
 const layerTimer = setInterval(() => {
   if (!app.isReady()) return;
   for (const w of dancers.values()) if (!w.isDestroyed() && w.isVisible()) { w.setAlwaysOnTop(true, 'screen-saver'); w.moveTop(); }
-  if (libraryModal && main && !main.isDestroyed() && main.isVisible()) main.moveTop();
+  if (libraryModal && !nativeUI && main && !main.isDestroyed() && main.isVisible()) main.moveTop();
   if (controlWindow && !controlWindow.isDestroyed() && controlWindow.isVisible()) { controlWindow.setAlwaysOnTop(true, 'screen-saver'); controlWindow.moveTop(); }
 }, 1000);
 layerTimer.unref();
@@ -421,15 +436,39 @@ ipcMain.handle('library-configure', (_, id) => {
   if (!assets.has(id) || removed(id)) throw new Error('This animation is no longer available.');
   return openControls(id, [...dancers.values()].find(w => w.assetId === id));
 });
+ipcMain.handle('library-import-media', async (_, files) => {
+  const [folder] = importFolders();
+  await fs.mkdir(folder, { recursive: true });
+  let imported = 0;
+  for (const file of files) {
+    if (!path.isAbsolute(file) || !formats.has(path.extname(file).toLowerCase())) continue;
+    let destination;
+    try {
+      if (!(await fs.stat(file)).isFile()) continue;
+      const dir = await fs.mkdtemp(path.join(folder, 'media-'));
+      destination = path.join(dir, 'import.part');
+      await fs.copyFile(file, destination);
+      await fs.rename(destination, path.join(dir, path.basename(file)));
+      imported++;
+    } catch {
+      if (destination) {
+        await fs.unlink(destination).catch(() => {});
+        await fs.rmdir(path.dirname(destination)).catch(() => {});
+      }
+    }
+  }
+  return { imported, skipped: files.length - imported };
+});
 ipcMain.handle('library-delete', (_, id) => {
   if (deleteJobs.has(id)) return deleteJobs.get(id);
   const job = (async () => {
   if (!assets.has(id)) throw new Error('This animation is no longer available.');
-  const info = assetInfo.get(id), hash = await fileHash(info);
+  const info = assetInfo.get(id), imported = isImported(info), hash = imported ? null : await fileHash(info);
   await Promise.all([...dancers.values()].filter(w => w.assetId === id).map(w => new Promise(resolve => { w.once('closed', resolve); w.close(); })));
   if (controlAssetId === id && controlWindow && !controlWindow.isDestroyed()) controlWindow.close();
   try { await fs.access(info.file); await shell.trashItem(info.file); }
   catch (error) { if (error.code !== 'ENOENT') throw new Error('Windows could not move this file to the Recycle Bin. Close any other app using it and try again.'); }
+  if (imported) await fs.rmdir(path.dirname(info.file)).catch(() => {});
   settings.deletedPaths[info.key] = true;
   if (hash && !settings.deletedContents.includes(hash)) settings.deletedContents.push(hash);
   if (!settings.hiddenAssets.includes(id)) settings.hiddenAssets.push(id);
@@ -443,7 +482,14 @@ ipcMain.handle('library-rename', async (_, id, name) => {
   settings.labels[id] = name.trim().normalize('NFC'); await save(); changed(); return { id, name: settings.labels[id] };
 });
 ipcMain.on('library-modal', (event, active) => {
-  if (main && event.sender === main.webContents) { libraryModal = !!active; main.setAlwaysOnTop(libraryModal, libraryModal ? 'screen-saver' : 'normal'); if (libraryModal) { if (controlWindow && !controlWindow.isDestroyed()) controlWindow.close(); main.moveTop(); } protectNativeUI(); }
+  if (!main || event.sender !== main.webContents) return;
+  libraryModal = !!active;
+  if (libraryModal && controlWindow && !controlWindow.isDestroyed()) controlWindow.close();
+  if (!nativeUI) {
+    main.setAlwaysOnTop(libraryModal, libraryModal ? 'screen-saver' : 'normal');
+    if (libraryModal) main.moveTop();
+  }
+  protectNativeUI();
 });
 ipcMain.handle('controls-get', event => BrowserWindow.fromWebContents(event.sender) === controlWindow ? controlState() : null);
 ipcMain.handle('controls-action', async (event, action, value) => {
@@ -489,6 +535,10 @@ function workshopOptions(options = {}) {
 }
 async function fetchWorkshop(options) {
   const { query, page, sort } = options;
+  if ((process.argv.includes('--self-test') || process.env.DANCEDECK_VISUAL_COMPARE === '1') && process.env.DANCEDECK_WORKSHOP_FIXTURE) {
+    const items = JSON.parse(await fs.readFile(process.env.DANCEDECK_WORKSHOP_FIXTURE, 'utf8'));
+    return { items: items.slice((page - 1) * 30, page * 30), page, total: items.length, hasMore: page * 30 < items.length };
+  }
   const url = new URL('https://steamcommunity.com/workshop/browse/');
   url.search = new URLSearchParams({ appid: '3474900', searchtext: query, browsesort: sort === 'popular' ? 'trend' : 'mostrecent', section: 'readytouse', days: '-1', p: String(page), numperpage: '30', l: 'english' });
   const response = await net.fetch(url.href, { signal: AbortSignal.timeout(15000) });
@@ -518,6 +568,7 @@ ipcMain.handle('workshop-search', (event, input = {}) => {
   return cached ? cached.result : workshopRequests.get(key);
 });
 ipcMain.handle('workshop-item', (_, id) => /^\d{1,20}$/.test(String(id)) ? details([String(id)]) : Promise.reject(new Error('Enter the numeric Workshop item ID.')));
+ipcMain.handle('workshop-open', (_, id) => /^\d{1,20}$/.test(String(id)) ? shell.openWorkshopPage(String(id)) : Promise.reject(new Error('Invalid Workshop item.')));
 const workshopPreviews = new Set(['.png', '.jpg', '.jpeg', '.gif']);
 let workshopUpload = {}, workshopUploadBusy = false;
 async function validateWorkshopFile(file, allowed, maxBytes = Infinity) {

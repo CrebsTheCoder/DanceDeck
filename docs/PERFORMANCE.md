@@ -48,7 +48,7 @@ Run `npm run test:native` after building the native host. The cross-process chec
 
 ## Native desktop overlays
 
-- [x] Replace Chromium dancer windows with a shared native SDL 3 host. The tested Windows backend is Direct3D 11. The library and settings remain Electron windows.
+- [x] Use a shared native SDL 3 host for desktop characters. Windows presents a persistent layered surface so hover changes input routing without switching the displayed surface.
 - [x] Decode original GIF/APNG files with the bundled native FFmpeg decoder and stream full-colour BGRA frames to reusable SDL textures. Desktop overlays no longer compile WebM cache files.
 - [x] Preserve GIF/APNG frame delays and looping. Keep a bounded queue of one decoded frame, one displayed frame, and at most one frame being read. Reuse exact-size buffers instead of keeping every animation frame or oversized shared pool buckets.
 - [x] Remove overlay LOD switching. Decode original detail up to a 2048-pixel maximum edge and scale the existing native texture immediately. Resizing does not start a decoder or wait for a conversion, and does not replace a video source.
@@ -62,13 +62,50 @@ Run `npm run test:native` after building the native host. The cross-process chec
 
 ## Library and Workshop previews
 
-- [x] Restore automatic animation on visible local library cards; hovering is no longer required. Limit active previews to eight, prioritising a hovered card when necessary.
-- [x] Stop and dispose previews when cards scroll out of view or are reported covered by visibility tracking.
-- [x] Pause library playback when the app is hidden, minimized, out of focus, or the document is hidden. Resume visible previews when foregrounded again.
-- [x] Freeze remote animated Workshop thumbnails when backgrounded as well.
+- [x] Animate every visible library card automatically, including cards past the original limit of eight. Prioritise hovered cards while preparing previews.
+- [x] Release animated previews when they scroll out of view. Pause previews when the library is hidden or minimized, and resume visible cards when it returns.
+- [x] Animate up to eight visible Workshop thumbnails and use stills for the rest. Cap thumbnail downloads and decoded dimensions, and release thumbnails when cards scroll away, the tab changes or the window is minimized.
 - [x] Cancel queued and running preview conversions when the library is backgrounded. The separate desktop overlays continue playing.
-- [x] Keep low-resolution prepared video caches for library cards, with bounded parallel CPU jobs. These caches are not used by native desktop overlays.
+- [x] Dispose native preview images on hide/minimize and cancel queued and running thumbnail extraction. Compact once after the library settles in the background and trim working sets only while it remains hidden or minimized.
+- [x] Cache native library loops up to 256 pixels across, at 12 FPS for up to six seconds, using a higher WebP quality setting. Keep transparent backgrounds and show the original FPS where available. If a native decoder can only animate at a source size above 512 pixels, show a scaled still in the library. Desktop playback uses the original source.
 - [x] Preserve progress gradients and repaired menu/text encoding.
+
+## Replace Edge WebView2 and lower RAM
+
+- [x] Use Avalonia for the browser-free C# interface, paired with FFmpeg and SDL 3. Keep the existing checkerboards, dotted paper, heavy outlines, shadows, and button colors in the native styles. [Avalonia platforms](https://docs.avaloniaui.net/docs/supported-platforms) · [FFmpeg](https://www.ffmpeg.org/about.html) · [SDL 3](https://wiki.libsdl.org/SDL3/FrontPage)
+- [x] Build the native library and test 18 visible animations, scrolling, and minimize and restore.
+- [x] Compare private memory and CPU on the same Windows machine with the same 18 media files.
+- [x] Move library actions, Workshop, tools and character controls to the native interface. Keep the existing settings and stage formats.
+- [x] Remove WebView2 from the Windows bundle and installer.
+- [ ] Validate Linux and macOS later. Check tray integration, transparent click-through windows, system audio capture and Steam paths on each platform.
+
+### Matched Windows benchmark
+
+Five samples per tab with the same 18 distinct 240 × 180, four-second, 24 FPS GIF files, after thumbnails had loaded. Private process memory excludes dedicated GPU memory. CPU is expressed as a percentage of one logical core. No desktop overlays or Beat Sync were active.
+
+| View | WebView2 private memory | Avalonia private memory | WebView2 CPU | Avalonia CPU |
+| --- | ---: | ---: | ---: | ---: |
+| Library, 18 animations | 469 MB | 250 MB | 79.4% | 25.6% |
+| Workshop, 18 thumbnails | 524 MB | 237 MB | 56.5% | 4.6% |
+
+The Workshop reference played the GIF thumbnails. The native Workshop displays their first frame. The new process tree contained zero WebView2 processes in both tabs. [Reproduce the measurement](DESKTOP.md#matched-ui-benchmark)
+
+For a breakdown of the current Windows process tree, run `node tools/profile-ui.cjs --native-only --with-stage`. It measures the library, Workshop, the minimized window, and one desktop character with the library minimized. Private memory is committed process memory. Working set counts the pages currently resident for each process, so the figures can differ from Task Manager and exclude dedicated GPU memory.
+
+### Sharper preview build
+
+The 18 GIF fixtures produced 240 × 180 library loops in the updated build and 176 × 132 loops in the previous build. The profiler recorded five samples per state with Beat Sync off. CPU is the whole process tree as a percentage of one logical core.
+
+| State | Previous private MiB | Updated private MiB | Previous CPU | Updated CPU |
+| --- | ---: | ---: | ---: | ---: |
+| Library, 18 animated previews | 248 | 247 | 82.2% | 100.1% |
+| Workshop, 18 previews with 8 animated | 268 | 250 | 121.7% | 115.0% |
+| Minimized, no characters | 230 | 233 | 12.6% | 19.0% |
+| Minimized, one 240 × 180 GIF on the desktop | | 280 | | 33.6% |
+
+In the updated Library sample, Avalonia accounted for 187 MiB and 98.8% of one core, and Node accounted for 57 MiB and 1.3% of one core. The stage sample added about 46 MiB across the native renderer and FFmpeg. Results vary with the source, animation count, display scale, and graphics driver.
+
+The Avalonia host now receives prepared media as file URLs, so Node only needs indexed asset IDs for source lookup. The legacy HTTP bridge is created only for the WebView2 build. Node still coordinates saved preferences, library scanning, stage commands, Steam Workshop, Beat Sync, media tools, and updates. Replacing it would reduce the runtime footprint. The profiling run puts most preview CPU in the Avalonia process, where the preview decoder and renderer run.
 
 ## Verification
 
@@ -83,11 +120,11 @@ The local Miku benchmark used `mikubuenahall.apng`: 1350 x 1012, 448 frames, app
 - A short full-detail Miku test measured about **111-119 MB private memory for the SDL host** and **113 MB for its FFmpeg decoder**. These are individual process measurements, not the total app RAM, and exclude the Electron library/settings processes and dedicated GPU memory. No fixed RAM ceiling is promised.
 - Eight regression tests cover native resize/command routing, duplicate futures, memory-budget queue priorities, failure recovery, preview cancellation, automatic visible previews, background disposal, the retained legacy hitbox path, opt-in clock ownership and slow-tempo Beat Sync.
 
-Run `npm test` and `npm run check`. Build the native host with `npm run build:native`. `npm run test:desktop` checks the compiled WebView2 app with isolated settings and generated media. `native/smoke.cjs` accepts a source file path for native playback checks.
+Run `npm test` and `npm run check`. Build the character renderer with `npm run build:native`. `npm run test:desktop` checks the compiled Avalonia app with isolated settings and generated media. `npm run test:native` checks overlay input and clock behavior, including 20 hover transitions before any frame repaint.
 
 ## Scope and remaining limits
 
-- [x] Native SDL overlay migration is implemented. The library and controls intentionally remain Electron; this is not a complete native rewrite of every app screen.
+- [x] The desktop overlays use SDL 3. The Windows library and controls use Avalonia.
 - [x] Reuse FFmpeg's existing GIF/APNG decoding and composition. A separate Rust/image-png dependency was researched but was not necessary for this backend.
 - [ ] Hardware GPU decoding/encoding of GIF/APNG is not implemented. Source decoding is CPU work; native drawing/scaling uses the GPU. This backend avoids compressed-video preparation instead of enabling unsupported hardware-encoder flags.
 - [ ] Extended manual verification across different GPU vendors, Windows display scaling configurations and mixed-DPI multi-monitor arrangements remains future validation. The automated tests do not establish correctness on every device.

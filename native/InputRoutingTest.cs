@@ -52,6 +52,14 @@ static class InputRoutingTest
                 Console.WriteLine(label + " passed.");
             }
             Check(false, dancer.Hwnd, "Unlocked opaque pixel captures input", 0xff);
+            for (int i = 0; i < 20; i++) {
+                dancer.UpdateInterest(50, 50);
+                if (Win.WindowFromPoint(point) != target || Pixel() != 0xff) throw new Exception("Moving off the character replaced its visible layer.");
+                dancer.UpdateInterest(point.x, point.y);
+                if (Win.WindowFromPoint(point) != dancer.Hwnd || Pixel() != 0xff) throw new Exception("Hovering replaced the visible layer before the next frame.");
+                if ((Win.GetWindowLongPtrW(dancer.Hwnd, -20).ToInt64() & 0x80000) == 0) throw new Exception("Hover removed the layered surface.");
+            }
+            Console.WriteLine("Twenty hover entry and exit transitions preserved the displayed pixel without drawing a frame.");
             Check(true, target, "Locked overlay passes input to another process without changing its image", 0xff);
             void Paint(bool blue) {
                 var current = dancer.Current!;

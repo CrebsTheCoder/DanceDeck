@@ -100,7 +100,9 @@
     panel.progress.hidden = false;
     progress(panel, { message: initial });
     try {
-      message(panel.status, await work());
+      const result = await work();
+      message(panel.status, '');
+      notice(result, null, 'success');
     } catch (error) {
       message(panel.status, error.message, error.message !== 'Canceled.');
     } finally {

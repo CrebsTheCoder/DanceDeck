@@ -30,14 +30,10 @@ Section "Dance Deck"
   SetShellVarContext current
   Call CloseDanceDeck
   SetOutPath "$INSTDIR"
-  File /r /x "self-test*" /x "*.log" /x "*.xml" /x "*.pdb" "..\build-webview2\*"
-  ; Evergreen runtime is shared across apps; Microsoft's signed bootstrapper exits
-  ; without replacing a newer installed runtime.
-  InitPluginsDir
-  SetOutPath "$PLUGINSDIR"
-  File "MicrosoftEdgeWebview2Setup.exe"
-  ExecWait '"$PLUGINSDIR\MicrosoftEdgeWebview2Setup.exe" /silent /install' $0
-  SetOutPath "$INSTDIR"
+  Delete "$INSTDIR\Microsoft.Web.WebView2.Core.dll"
+  Delete "$INSTDIR\Microsoft.Web.WebView2.WinForms.dll"
+  Delete "$INSTDIR\WebView2Loader.dll"
+  File /r /x "self-test*" /x "*.log" /x "*.xml" /x "*.pdb" "..\build-native\*"
   CreateShortcut "$DESKTOP\Dance Deck.lnk" "$INSTDIR\Dance Deck.exe"
   CreateDirectory "$SMPROGRAMS\Dance Deck"
   CreateShortcut "$SMPROGRAMS\Dance Deck\Dance Deck.lnk" "$INSTDIR\Dance Deck.exe"

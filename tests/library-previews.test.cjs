@@ -28,30 +28,46 @@ test('preview zoom lifts padded artwork and preserves artwork near an edge', () 
   assert.equal(vm.runInContext('previewScale(pixels, 10, 10)', context), 1);
 });
 
-test('visible library cards animate automatically without hover and stop in the background', async () => {
-  let created = 0, destroyed = 0, rendered = 0;
+test('all 18 visible cards can animate while preparation stays bounded', async () => {
+  let created = 0, destroyed = 0, observed = 0;
+  const requests = [];
   const source = fs.readFileSync(path.join(__dirname, '../app/renderer.js'), 'utf8');
-  const helpers = source.slice(source.indexOf('// Animate every visible card'), source.indexOf('function render()'));
+  const helpers = source.slice(source.indexOf('// Limit preparation work'), source.indexOf('function render()'));
   const context = vm.createContext({
-    setTimeout, clearTimeout, console,
-    document: { hidden: false, hasFocus: () => true, querySelectorAll: () => [] },
-    window: { dance: { mediaSource: async id => ({ url: id, format: 'webm' }) } },
-    IntersectionObserverEntry: class {},
-    IntersectionObserver: class { disconnect() {} },
-    AnimationPlayer: class { constructor() { created++; } async start() {} destroy() { destroyed++; } },
-    render() { rendered++; },
+    mode: 'local', libraryNeedsRender: false, stylePreview() {},
+    document: { hidden: false, querySelectorAll: () => [] },
+    window: { dance: { mediaSource: id => new Promise(resolve => requests.push({ id, resolve })) } },
+    IntersectionObserver: class { disconnect() {} takeRecords() {} observe() { observed++; } },
+    CustomEvent: class {},
+    Image: class {
+      async decode() {}
+      removeAttribute() {}
+      remove() { destroyed++; }
+    },
+    append: () => created++,
   });
   vm.runInContext('const players = new Map(); let libraryHidden = false;', context);
   vm.runInContext(helpers, context);
-  vm.runInContext(`for(let i=0;i<9;i++) players.set({title:''},{item:{id:String(i)},visible:true}); refreshPreviews();`, context);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(created, 9); assert.equal(destroyed, 0);
-  vm.runInContext('players.values().next().value.visible=false; refreshPreviews();', context);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(created, 9); assert.equal(destroyed, 1);
+  vm.runInContext(`for (let id=0; id<18; id++) {
+    players.set({ append, dispatchEvent() {} }, { item: { id }, visible: true, intersection: 1 });
+  }
+  refreshPreviews();`, context);
+  assert.deepEqual(requests.map(request => request.id), [0, 1, 2, 3]);
+  vm.runInContext('[...players.values()].at(-1).hovered = true; refreshPreviews();', context);
+  while (requests.length) {
+    assert.ok(requests.length <= 4);
+    const { id, resolve } = requests.shift();
+    resolve({ url: `asset/${id}`, originalFormat: 'APNG' });
+    await new Promise(done => setImmediate(done));
+    if (id === 0) assert.equal(requests.at(-1).id, 17);
+  }
+  assert.equal(created, 18);
+  assert.equal(destroyed, 0);
   vm.runInContext('setLibraryPaused(true)', context);
-  assert.equal(destroyed, 9); assert.equal(vm.runInContext('players.size', context), 0);
-  vm.runInContext('document.hasFocus = () => false; setLibraryPaused(false)', context); assert.equal(rendered, 1);
+  assert.equal(destroyed, 18);
+  assert.equal(vm.runInContext('players.size', context), 18);
+  vm.runInContext('setLibraryPaused(false)', context);
+  assert.equal(observed, 18);
 });
 
 test('restored previews use geometry even when browser visibility tracking is stale', () => {
@@ -60,7 +76,7 @@ test('restored previews use geometry even when browser visibility tracking is st
   const target = {};
   const record = { poster: {}, item: {} };
   const context = vm.createContext({
-    players: new Map([[target, record]]), libraryHidden: false,
+    players: new Map([[target, record]]), libraryHidden: false, document: { hidden: false },
     IntersectionObserver: class { constructor(cb, opts) { callback = cb; options = opts; } },
     refreshPreviews() { refreshed++; }, stopPreview() {},
   });

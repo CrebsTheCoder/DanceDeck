@@ -43,8 +43,7 @@ True exclusive fullscreen can bypass desktop overlays. Compatibility depends on 
 
 | Requirement | Details |
 | :--- | :--- |
-| **Windows x64** | The current desktop build uses Windows Forms, WebView2, and a native SDL renderer. |
-| **Microsoft Edge WebView2 Runtime** | The installer includes Microsoft's bootstrapper. Internet access is needed if the runtime must be installed. |
+| **Windows x64** | The installer bundles the Avalonia interface, SDL renderer, and required runtimes. |
 | **Your animation files** | Local playback works without Steam or AnimaEngine. No character packs are included. |
 | **Steam + AnimaEngine** | Needed for Workshop downloads: Steam must be running and signed in to an account with access to AnimaEngine. |
 | **System audio output** | Needed for Beat Sync. The current audio output must support 32-bit float loopback capture. |
@@ -197,7 +196,7 @@ Playback uses the background in the supplied file. To make a cutout from an opaq
 
 In **Tools → Video downloader**, paste a YouTube or public Instagram video link and choose **Download MP4**. Dance Deck sets up yt-dlp on the first download and uses the bundled FFmpeg to save the video in Downloads.
 
-Desktop playback uses FFmpeg and the native renderer. Library previews use prepared media in WebView2. Codec availability can vary with the source file.
+Desktop playback uses FFmpeg and the native renderer. Library cards use small animated previews, and Workshop cards use still thumbnails. Codec availability can vary with the source file.
 
 ## Saved data and privacy
 
@@ -231,15 +230,15 @@ npm run build:installer
 
 | Output | Location |
 | :--- | :--- |
-| Unpacked Windows application | `build-webview2/Dance Deck.exe` |
+| Unpacked Windows application | `build-native/Dance Deck.exe` |
 | Windows installer | `releases/Dance Deck Setup.exe` |
 
-Keep the entire `build-webview2` folder together when running an unpacked build. The executable depends on its adjacent application files, runtimes, and native renderer.
+Keep the entire `build-native` folder together when running an unpacked build. The executable depends on its adjacent application files, runtimes, and native renderer.
 
 <details>
 <summary><strong>Architecture and development checks</strong></summary>
 
-The current Windows application uses a **Windows Forms / WebView2** shell, **Node.js** application services, and a separate **SDL 3 / Direct3D** character renderer with **FFmpeg** decoding. The desktop build does not include Electron. `npm start` launches the compiled desktop app; run `npm run build:desktop` first.
+The Windows app uses an **Avalonia** interface, **Node.js** application services, and a separate **SDL 3** character renderer with **FFmpeg** decoding. Run `npm run build:desktop` to compile the app and `npm start` to launch the unpacked build.
 
 ```powershell
 npm run check
@@ -274,7 +273,7 @@ For bugs, [open an issue](https://github.com/CrebsTheCoder/DanceDeck/issues) wit
 - **Character artists and Workshop creators** — all showcased artwork remains the property of its respective creators. Downloading a pack does not grant redistribution rights.
 - **Valve / Steam** — Workshop listings, metadata, and Steam client download APIs.
 - **AnimaEngine** — the Workshop ecosystem used by the optional Steam integration.
-- **SDL 3, FFmpeg, Node.js, Microsoft WebView2, NAudio, ONNX Runtime, and DirectML** — the desktop, rendering, decoding, audio, and AI components. Included notices are in [`assets/licenses`](assets/licenses).
+- **Avalonia, SkiaSharp, SDL 3, FFmpeg, Node.js, NAudio, ONNX Runtime, and DirectML** provide the interface, rendering, decoding, audio, and AI components. [Included notices](assets/licenses)
 - **BEN2** — PramaLLC's [image background removal model](https://huggingface.co/PramaLLC/BEN2), [MIT](assets/licenses/BEN2-LICENSE.txt).
 - **IS-Net Anime** — SkyTNT's [anime segmentation model](https://huggingface.co/skytnt/anime-seg), [Apache 2.0](assets/licenses/IS-Net-Anime-LICENSE.txt).
 - **BiRefNet Lite** — the AI background-removal model; [included license](assets/licenses/BiRefNet-Lite-LICENSE.txt).

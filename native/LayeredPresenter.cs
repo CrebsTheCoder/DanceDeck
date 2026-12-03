@@ -1,15 +1,15 @@
 using System.ComponentModel;
 
 // A DComp swapchain and WS_EX_LAYERED do not share a presentation contract.
-// Submit premultiplied pixels through UpdateLayeredWindow while click-through
-// is active instead of relying on a cached image of the Direct3D window.
+// Keep submitting premultiplied pixels across input-style changes so Windows
+// never has to swap presentation surfaces on hover.
 sealed class LayeredPresenter : IDisposable
 {
     nint dc, bitmap, previousBitmap, surface, renderer, texture;
     int width, height, textureWidth, textureHeight;
     Frame? uploaded;
 
-    public unsafe void Present(nint hwnd, Frame frame, int w, int h, Sdl.Rect destination, int flip, float opacity)
+    public unsafe void Present(nint hwnd, Frame frame, int w, int h, Sdl.Rect destination, int flip, float opacity, Sdl.Rect outline, bool snapped)
     {
         if (renderer == 0 || width != w || height != h) Create(w, h);
         if (texture == 0 || textureWidth != frame.Width || textureHeight != frame.Height) {
@@ -29,6 +29,11 @@ sealed class LayeredPresenter : IDisposable
         Sdl.Require(Sdl.SDL_RenderClear(renderer));
         Sdl.Require(Sdl.SDL_SetTextureAlphaModFloat(texture, opacity));
         Sdl.Require(Sdl.SDL_RenderTextureRotated(renderer, texture, 0, ref destination, 0, 0, flip));
+        if (outline.w > 0 && outline.h > 0) {
+            Sdl.SDL_SetRenderDrawColor(renderer, 199, 251, 101, 255);
+            Sdl.SDL_RenderRect(renderer, ref outline);
+            Sdl.SDL_RenderDebugText(renderer, outline.x + 4, outline.y + 4, snapped ? "ALIGNED - ALT = FREE" : "ALT = FREE");
+        }
         Sdl.Require(Sdl.SDL_FlushRenderer(renderer));
         if (!Win.GetWindowRect(hwnd, out var bounds)) return;
         var position = new Win.Point { x = bounds.left, y = bounds.top };

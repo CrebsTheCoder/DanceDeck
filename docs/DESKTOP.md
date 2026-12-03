@@ -1,48 +1,51 @@
-# Dance Deck for Windows — WebView2 edition
+# Dance Deck for Windows
 
-Run `releases/Dance Deck Setup.exe` to install, then use the Dance Deck desktop shortcut. Exit the older Electron version from its tray first so both versions do not edit the same settings. The installer is unsigned. It includes Microsoft's signed Evergreen WebView2 bootstrapper; an internet connection is required only if the runtime is missing. The .NET and Node runtimes, FFmpeg, SDL, and Steam bridge are bundled.
+Run `releases/Dance Deck Setup.exe` and open Dance Deck from the desktop shortcut. The installer bundles the Avalonia interface, .NET, Node, FFmpeg, SDL 3, and the Steam bridge. Preferences and saved stages live in `%APPDATA%/Dance Deck/settings.json`. The installer preserves an existing startup preference.
 
-The unpacked executable is `build-webview2/Dance Deck.exe`. Keep that entire folder together; the executable uses its adjacent files. End users do not need Node, .NET, Rust, or a development environment installed.
+The unpacked application is `build-native/Dance Deck.exe`. Keep its whole folder together. Closing the library hides it in the tray. Minimizing it or switching tabs disposes inactive previews; after they settle, Dance Deck forces managed collection and trims the library and Node working sets while desktop characters and downloads continue. Workshop loads small still thumbnails only for cards near the viewport.
 
-This version replaces the Electron shell with a Windows Forms/WebView2 host. Dancers still run in the existing native SDL/Direct3D renderer. Plain Node runs the existing filesystem, media preparation, Steam, preferences, and synchronization services. No Electron runtime is included in this build. WebView2 uses the system's shared Microsoft runtime; it still has browser processes while screens are open.
+Library thumbnails decode the first frame of GIF, APNG, PNG, and WebP files off the UI thread. Video thumbnails use a cached or newly extracted still. Animation preparation runs separately and swaps in a looping preview when it is ready.
 
-Closing the library hides it in the tray. After ten seconds hidden or minimized, its web view is disposed when Beat Sync is off. Restoring the window recreates the view. Reopening rebuilds the view. Dancers and downloads continue. With Beat Sync on, the background view stays alive to analyze audio and requests WebView2�s low-memory target. The library runs at most two animated card previews at once. Controls are disposed on close. Windows Job Objects stop child services and decoders if the host exits unexpectedly.
+Windows characters use a persistent layered surface for alpha and click-through. Beat Sync captures system audio through WASAPI and analyzes it in Node. The current output device must support float audio. Toggle Beat Sync to reconnect after a device change.
 
-Library scanning, animated previews, GIF/APNG/WebP/PNG and MP4/WebM/M4V playback, opacity, size/FPS, original timing, flips, click-through, native dragging, individual/group clocks, rename/Recycle Bin deletion, Workshop search/download, tray actions, and startup-stage restoration retain their existing application logic. Beat Sync now captures system audio using native WASAPI, then feeds the existing silent Web Audio analysis. The current default output device must support float audio; toggle Beat Sync after changing output devices.
+## Build and verify
 
-Preferences use the existing `%APPDATA%/Dance Deck/settings.json`, with fallback migration from `%APPDATA%/dance-deck/settings.json`. The installer preserves an existing named Run registration and updates its executable path. The startup switch applies only to the current user.
+Install Node x64, the .NET 10 SDK, Rust, and NSIS 3 on Windows. Run the following from the repository root.
 
-## Build
-
-On Windows x64, install Node and .NET 10 SDK, then:
-
-```
-npm install
-dotnet restore native/DanceDeck.Renderer.csproj
-dotnet restore desktop/DanceDeck.Desktop.csproj
+```powershell
+npm ci
+dotnet restore native/DanceDeck.Renderer.csproj -r win-x64
+npm run check
+npm test
 npm run build:desktop
+npm run test:desktop
+npm run test:native
+npm run build
 ```
 
-Install NSIS 3 and add its folder to PATH, then run `npm run build:installer`. This downloads Microsoft's WebView2 bootstrapper, verifies its Microsoft signature, and compiles `installer/DanceDeck.nsi` into `releases/Dance Deck Setup.exe`.
+The release workflow packages the installer and a Windows x64 portable ZIP. Local and CI builds are unsigned. `npm run test:desktop` uses an isolated profile, real mixed-format playback, generated Workshop thumbnails, and native stage controls. The native input test checks an on-screen pixel before the next render tick during repeated hover entry and exit. [Performance checklist and benchmark](PERFORMANCE.md)
 
-Git tracks source, project files, the dependency lockfile, licenses, icons, installer artwork, and the required vendored `assets/native/SDL3.dll`. Dependencies, downloaded installers, generated bundles, IDE state, and test-session files are excluded. A fresh checkout needs Node.js x64, the .NET 10 SDK, and NSIS 3 to reproduce the Windows installer; it does not need any previous build output.
+## Matched UI benchmark
 
-## GitHub releases
+The reference bundle is the previous working `build-webview2` stage. Publish the legacy benchmark host into that directory to add the test entry point while keeping its existing assets and JavaScript.
 
-Push a tag (for example, `git tag v1.0.1` followed by `git push origin v1.0.1`) to run `.github/workflows/release.yml`. The tagged commit must contain the workflow. It builds on Windows x64 using Node 24 and .NET 10, runs JavaScript tests and native clock/geometry checks, then creates or updates the tag's GitHub release with:
+```powershell
+dotnet publish desktop/DanceDeck.Desktop.csproj -c Release -r win-x64 --self-contained true -o build-webview2
+node tools/profile-ui.cjs
+```
 
-- `Dance-Deck-Portable-win-x64.zip`: extract the whole archive and run `Dance Deck.exe`. Includes Microsoft's signed WebView2 setup for machines missing that runtime; running that setup requires internet. Preferences still use `%APPDATA%/Dance Deck`.
-- `Dance-Deck-Setup-win-x64.exe`: the Windows installer.
-- `SHA256SUMS.txt`: checksums for both downloads.
+The benchmark uses separate profiles and the same 18 media files in both builds. Windows deployment is the current release target. macOS and Linux validation are deferred.
 
-The downloads are also retained as workflow artifacts. The workflow uses the built-in GitHub token; no extra release secret is needed. These builds are unsigned, matching local builds. Desktop interaction/audio tests remain local because they require an interactive desktop and audio device.
+## Desktop UI comparison
 
-## Validation
+The GitHub reference uses WinForms with WebView2. The screenshot supplied for the Avalonia parity work matches the classic HTML/CSS frontend in this checkout. Use a staged WebView2 bundle with that frontend and publish the legacy host as shown above before running the comparison.
 
-`npm test`, `npm run check`, and `npm run test:native` cover existing application logic and cross-process native input/visual behavior. `npm run test:desktop` starts the compiled WebView2 app with isolated preferences and a generated APNG. It checks an animated library preview, native spawning, size/FPS/opacity/flips/lock/group controls, the full native-capture/BPM/worklet pipeline, persisted stage settings, disposal of the hidden view, and reopening. It writes `build-webview2/self-test.json` and a screenshot. The test requires a desktop session and working audio output; it does not download Steam content or alter your library/startup registration.
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/capture-ui-parity.ps1 -WebViewDirectory build-webview2
+```
 
-The small-fixture memory measurements in the report include the full process tree's private bytes, including native decoding. They exclude dedicated GPU memory and are not a RAM ceiling. High-resolution sources and additional dancers require more memory. Live Steam download access depends on the user's signed-in Steam account and AnimaEngine installation. Broad multi-monitor/DPI and GPU-vendor validation remains outstanding.
+The script launches both unpacked apps with isolated profiles, captures the visible Windows frames at the monitor's DPI, and records window bounds. It exercises minimize, restore, resize, and maximize, then captures Library, Workshop, Tools, Settings, and Character Controls. The legacy host records WebView2 computed styles and element bounds through DevTools Protocol.
 
-An initial comparison on this machine used a single 96×96, 12 FPS APNG, one dancer, and one active preview. WebView2 measured about 412 MB open and 186 MB hidden. Electron measured about 429 MB open and 383 MB hidden (excluding the 9 MB measurement helper). This is a small reduction while open and approximately half the private memory in tray mode. Beat Sync was off for the hidden measurement; leaving it on keeps the analysis view alive. These are individual short runs, not universal performance guarantees.
+Avalonia and WebView2 rasterize text, thin strokes, and animated media differently. The library uses a virtualized native scroller, so the header and search stay in view during scrolling. Native file pickers, context menus, and some dialogs also use platform controls. Workshop captures use fixture results, and cannot establish parity for a signed-in Steam download or live GitHub release check. The desktop renderer continues to supply transparent character windows.
 
-See [README.md](../README.md) for features and [PERFORMANCE.md](PERFORMANCE.md) for native renderer details.
+The parity run on Windows at 120 DPI captured both builds at 2489 × 1405 maximized, 1220 × 850 restored, and 360 × 690 for Character Controls. Animation frames were live in each capture and could differ between builds. Library rename and delete still use native dialogs, while the WebView2 reference can defer edits and offer Undo. The comparisons covered one monitor scale.

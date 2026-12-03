@@ -1,8 +1,8 @@
 /* Chromium composites disposal/blending correctly. Cache scaled frames within a
    4 MB budget per player; dispose inactive previews to release decoder memory. */
 class AnimationPlayer {
-  constructor(host, url, format, { fps = 0, maxSize = 300, mediaInfo = {} } = {}) {
-    if (['mp4', 'webm', 'm4v'].includes((format || '').toLowerCase())) return new VideoAnimationPlayer(host, url, format, { fps, maxSize, mediaInfo });
+  constructor(host, url, format, { fps = 0, maxSize = 300, mediaInfo = {}, libraryPreview = false } = {}) {
+    if (['mp4', 'webm', 'm4v'].includes((format || '').toLowerCase())) return new VideoAnimationPlayer(host, url, format, { fps, maxSize, mediaInfo, libraryPreview });
     this.host = host; this.url = url; this.format = (format || '').toLowerCase();
     this.fps = fps; this.maxSize = maxSize; this.cache = new Map(); this.bytes = 0;
     this.active = false; this.disposed = false; this.index = 0;
@@ -113,34 +113,44 @@ class AnimationPlayer {
   }
 }
 class VideoAnimationPlayer {
-  constructor(host, url, format, { fps = 0, maxSize = 300, mediaInfo = {} } = {}) {
+  constructor(host, url, format, { fps = 0, maxSize = 300, mediaInfo = {}, libraryPreview = false } = {}) {
     this.mediaInfo = mediaInfo; this.baseFPS = mediaInfo.baseFPS || 0;
     this.host = host; this.fps = fps; this.maxSize = maxSize; this.format = format.toUpperCase();
     this.timelineEpoch = null; this.active = false; this.disposed = false; this.index = 0;
-    this.video = document.createElement('video'); this.video.crossOrigin = 'anonymous'; this.video.muted = true; this.video.loop = true; this.video.playsInline = true; this.video.preload = 'metadata'; this.video.src = url;
+    this.video = document.createElement('video'); this.video.crossOrigin = 'anonymous'; this.video.muted = true; this.video.loop = true; this.video.playsInline = true; this.video.preload = libraryPreview ? 'auto' : 'metadata'; this.video.src = url;
     // Display decoded frames directly through Chromium's compositor. No full-size
     // canvas copies or JavaScript frame cache are needed for video playback.
     this.video.setAttribute('aria-label', 'Video animation');
     if (mediaInfo.packedAlpha) this.presenter = new GPUVideoPresenter(host, this.video);
     else host.append(this.video);
+    if (libraryPreview) this.video.hidden = true;
   }
   async init() {
     if (!this.ready) this.ready = new Promise((resolve, reject) => {
+      const finish = () => {
+        this.video.removeEventListener('loadeddata', loaded);
+        this.video.removeEventListener('error', failed);
+        this.finishLoading = null;
+      };
+      const failed = () => { finish(); reject(new Error('This video codec could not be played.')); };
       const loaded = () => {
+        finish();
         if (this.disposed) { resolve(); return; }
         this.frames = this.mediaInfo.frameCount || Infinity;
-        this.host.dispatchEvent(new CustomEvent('animation-info', { detail: { format: this.mediaInfo.originalFormat || this.format, fps: this.fps, frames: this.frames } })); resolve();
+        this.host.dispatchEvent(new CustomEvent('animation-info', { detail: { format: this.mediaInfo.originalFormat || this.format, sourceTiming: this.mediaInfo.sourceTiming, frames: this.frames } })); resolve();
       };
       this.video.addEventListener('loadeddata', loaded, { once: true });
-      this.video.addEventListener('error', () => reject(new Error('This video codec could not be played.')), { once: true });
-      if (this.video.readyState >= 2) loaded();
+      this.video.addEventListener('error', failed, { once: true });
+      this.finishLoading = () => { finish(); resolve(); };
+      if (this.video.error) failed();
+      else if (this.video.readyState >= 2) loaded();
     });
     return this.ready;
   }
   async start() {
     if (this.active || this.disposed) return; this.active = true;
-    try { await this.init(); if (!this.active || this.disposed) return; this.deadline = performance.now(); this.video.playbackRate = this.normalRate(); this.schedule(); this.scheduleFrame(); this.video.play().catch(error => { if (!this.disposed && error.name !== 'AbortError') this.error = error.message; }); }
-    catch (error) { this.error = error.message; this.host.title = error.message; this.active = false; }
+    try { await this.init(); if (!this.active || this.disposed) return; this.deadline = performance.now(); this.video.playbackRate = this.normalRate(); this.schedule(); this.scheduleFrame(); await this.video.play(); if (!this.disposed) this.video.hidden = false; }
+    catch (error) { if (this.disposed) return; this.error = error.message; this.host.title = error.message; this.active = false; }
   }
   scheduleFrame() {
     if (!this.active || this.disposed || this.frameCallback != null) return;
@@ -180,7 +190,7 @@ class VideoAnimationPlayer {
   async setSource(media) {
     if (this.disposed) return;
     const wasActive = this.active, phase = this.video.duration > 0 ? this.video.currentTime / this.video.duration : 0;
-    this.pause(); this.error = null; this.ready = null; this.mediaInfo = media; this.baseFPS = media.baseFPS || 0;
+    this.pause(); this.finishLoading?.(); this.error = null; this.ready = null; this.mediaInfo = media; this.baseFPS = media.baseFPS || 0;
     this.video.src = media.url; this.video.load(); await this.init();
     if (this.disposed) return;
     if (Number.isFinite(this.video.duration)) this.video.currentTime = phase * this.video.duration;
@@ -191,7 +201,7 @@ class VideoAnimationPlayer {
   setBeat(state) { this.beatState = state; if (!state.enabled || (!state.bpm && !state.rhythmActive)) { this.video.playbackRate = this.normalRate(); this.smartBeats = null; this.beatClock = null; } this.schedule(); }
   setTimeline(epoch) { this.alignTimeline = epoch !== this.timelineEpoch; this.timelineEpoch = epoch; if (epoch === null) this.video.playbackRate = this.normalRate(); this.schedule(); }
   pause() { this.active = false; cancelAnimationFrame(this.raf); this.raf = null; if (this.frameCallback != null) this.video.cancelVideoFrameCallback(this.frameCallback); this.frameCallback = null; this.video.pause(); }
-  destroy() { this.disposed = true; this.pause(); this.video.removeAttribute('src'); this.video.load(); this.presenter?.destroy(); this.video.remove(); }
+  destroy() { this.disposed = true; this.pause(); this.finishLoading?.(); this.video.removeAttribute('src'); this.video.load(); this.presenter?.destroy(); this.video.remove(); }
 }
 globalThis.AnimationPlayer = AnimationPlayer;
 

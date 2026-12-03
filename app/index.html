@@ -1,5 +1,5 @@
-<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src dance-asset:; img-src 'self' dance-asset: https:; style-src 'self'; script-src 'self'; connect-src dance-asset:"><title>Dance Deck</title><link rel="stylesheet" href="style.css"></head>
-<body><main><nav><button id="localTab" class="active" aria-current="page">MY LIBRARY</button><button id="steamTab">WORKSHOP</button><button id="toolsTab">TOOLS</button><button id="add">ADD FOLDER</button><span class="stage-count">ON SCREEN <b id="count">0</b></span><details id="settings" class="settings"><summary aria-label="Settings" title="Settings"><svg class="settings-icon" aria-hidden="true"
+<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src dance-asset:; img-src 'self' dance-asset: https:; style-src 'self'; script-src 'self'; connect-src dance-asset:"><title>Dance Deck</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="design.css"></head>
+<body data-background="checker"><main><nav data-background="blue"><button id="localTab" class="active" aria-current="page">MY LIBRARY</button><button id="steamTab">WORKSHOP</button><button id="toolsTab">TOOLS</button><button id="add" data-button="primary">ADD FOLDER</button><span class="stage-count">ON SCREEN <b id="count">0</b></span><details id="settings" class="settings"><summary aria-label="Settings" title="Settings"><svg class="settings-icon" aria-hidden="true"
   xmlns="http://www.w3.org/2000/svg"
   width="24"
   height="24"
@@ -13,9 +13,9 @@
   <path d="M10.325 4.317c.426 -1.756 2.924 -1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543 -.94 3.31 .826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756 .426 1.756 2.924 0 3.35a1.724 1.724 0 0 0 -1.066 2.573c.94 1.543 -.826 3.31 -2.37 2.37a1.724 1.724 0 0 0 -2.572 1.065c-.426 1.756 -2.924 1.756 -3.35 0a1.724 1.724 0 0 0 -2.573 -1.066c-1.543 .94 -3.31 -.826 -2.37 -2.37a1.724 1.724 0 0 0 -1.065 -2.572c-1.756 -.426 -1.756 -2.924 0 -3.35a1.724 1.724 0 0 0 1.066 -2.573c-.94 -1.543 .826 -3.31 2.37 -2.37c1 .608 2.296 .07 2.572 -1.065" />
   <path d="M9 12a3 3 0 1 0 6 0a3 3 0 0 0 -6 0" />
 </svg>
-</summary><section class="settings-menu" aria-label="Desktop settings"><label class="startup-setting"><span><strong>Run on startup</strong><small>Start quietly in the tray</small></span><span class="switch"><input id="startup" type="checkbox" role="switch" aria-label="Run Dance Deck on Windows startup"><span class="switch-track" aria-hidden="true"></span></span></label><label class="startup-setting"><span><strong>Beat Sync</strong><small id="beatStatus">Match movement to system audio</small></span><span class="switch"><input id="beatSync" type="checkbox" role="switch" aria-label="Beat Sync beat synchronization"><span class="switch-track" aria-hidden="true"></span></span></label><div class="beat-motion-controls" aria-label="Beat speed curves">
+</summary><section class="settings-menu" data-background="dotted" aria-label="Desktop settings"><label class="startup-setting"><span><strong>Run on startup</strong><small>Start quietly in the tray</small></span><span class="switch"><input id="startup" type="checkbox" role="switch" aria-label="Run Dance Deck on Windows startup"><span class="switch-track" aria-hidden="true"></span></span></label><label class="startup-setting"><span><strong>Beat Sync</strong><small id="beatStatus">Match movement to system audio</small></span><span class="switch"><input id="beatSync" type="checkbox" role="switch" aria-label="Beat Sync beat synchronization"><span class="switch-track" aria-hidden="true"></span></span></label><div class="beat-motion-controls" aria-label="Beat speed curves">
 <label for="beatCurve">SPEED CURVE</label>
-<select id="beatCurve"><option value="auto">Auto - follows the music</option><option value="hero">Hero - smooth rise &amp; fall</option><option value="bullet">Bullet - burst &amp; slow motion</option><option value="jump">Jump Cut - hit &amp; hold</option></select>
+<select data-picker id="beatCurve"><option value="auto">Auto - follows the music</option><option value="hero">Hero - smooth rise &amp; fall</option><option value="bullet">Bullet - burst &amp; slow motion</option><option value="jump">Jump Cut - hit &amp; hold</option></select>
 
 <small id="beatCurveDescription"></small>
 <label for="beatIntensity">INTENSITY <output id="beatIntensityValue" for="beatIntensity">85%</output></label>
@@ -26,8 +26,8 @@
 </div><div class="update-settings">
   <button id="checkUpdates" type="button">CHECK FOR UPDATES</button>
   <label><input id="hideUpdatePrompt" type="checkbox" disabled> Turn off startup update prompts</label>
-</div><button id="unlock">UNLOCK ALL</button><button id="clear">CLEAR ALL</button></section></details></nav>
-<div id="libraryPane"><section class="toolbar"><input id="search" placeholder="Search characters by name…" aria-label="Search characters by name"><select id="sort" aria-label="Workshop order" hidden><option value="recent">Newest</option><option value="popular">Popular · all time</option></select><button id="find" hidden><svg class="button-icon" aria-hidden="true"
+</div><button id="unlock">UNLOCK ALL</button><button id="clear" data-button="danger">CLEAR ALL</button></section></details></nav>
+<div id="libraryPane"><section class="toolbar"><input id="search" placeholder="Search characters by name…" aria-label="Search characters by name"><select data-picker id="sort" aria-label="Workshop order" hidden><option value="recent">Newest</option><option value="popular">Popular · all time</option></select><button id="find" data-button="primary" hidden><svg class="button-icon" aria-hidden="true"
   xmlns="http://www.w3.org/2000/svg"
   width="24"
   height="24"
@@ -41,19 +41,19 @@
   <path d="M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0" />
   <path d="M21 21l-6 -6" />
 </svg>
-<span>SEARCH</span></button><button id="workshopUpload" type="button" hidden><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg><span>UPLOAD TO WORKSHOP</span></button></section>
-<div id="notice" role="status" aria-live="polite"></div><section id="grid" class="grid"></section><div id="pager" hidden><button id="previous"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg><span>PREVIOUS</span></button><span id="pageLabel"></span><button id="next"><span>NEXT</span><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg></button></div></div>
+<span>SEARCH</span></button><button id="workshopUpload" data-button="accent" type="button" hidden><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg><span>UPLOAD TO WORKSHOP</span></button></section>
+<div id="librarySelection" data-background="dotted" hidden><button id="deleteSelected" data-button="danger" type="button">Delete selected</button><button id="clearSelection" data-button="secondary" type="button">Clear selection</button></div><section id="grid" class="grid"></section><div id="workshopFeed" hidden><span id="workshopStatus" role="status"></span><button id="workshopRetry" type="button" hidden>Retry</button></div></div>
 <section id="toolsPane" aria-labelledby="toolsHeading" hidden>
   <header class="tools-header">
     <h1 id="toolsHeading">Tools</h1>
     <button id="openDownloads" type="button">OPEN DOWNLOADS</button>
   </header>
   <div class="tool-grid">
-    <section class="tool-card background-tool" aria-labelledby="backgroundHeading">
+    <section data-background="dotted" class="tool-card background-tool" aria-labelledby="backgroundHeading">
       <h2 id="backgroundHeading">Background remover</h2>
       <div class="background-field background-model">
         <label for="backgroundModel">AI model</label>
-        <select id="backgroundModel">
+        <select data-picker id="backgroundModel">
           <option value="general" data-download-size="192">General (BiRefNet Lite)</option>
           <option value="ben2" data-download-size="223">Detailed (BEN2)</option>
           <option value="anime" data-download-size="176">Anime (IS-Net)</option>
@@ -61,7 +61,7 @@
       </div>
       <div id="backgroundSetup" class="tool-setup">
         <p id="backgroundModelDownload"></p>
-        <button id="setupBackground" class="tool-primary" type="button" disabled>DOWNLOAD &amp; SET UP</button>
+        <button id="setupBackground" data-button="primary" class="tool-primary" type="button" disabled>DOWNLOAD &amp; SET UP</button>
       </div>
       <form id="backgroundForm" hidden>
         <fieldset id="backgroundFields">
@@ -69,7 +69,7 @@
           <div class="background-options">
             <div class="background-field">
               <label for="backgroundMode">Output background</label>
-              <select id="backgroundMode">
+              <select data-picker id="backgroundMode">
                 <option value="transparent">Transparent WebM</option>
                 <option value="apng">Transparent APNG (very large, short clips)</option>
                 <option value="color">Solid color MP4</option>
@@ -79,7 +79,7 @@
             </div>
             <div class="background-field">
               <label for="backgroundSpeed">Processing</label>
-              <select id="backgroundSpeed">
+              <select data-picker id="backgroundSpeed">
                 <option value="quality">Quality</option>
                 <option value="fast">Fast (less precise in motion)</option>
               </select>
@@ -88,7 +88,7 @@
           <label class="background-color"><input id="backgroundColor" type="color" aria-label="Background color" value="#00ff00" hidden>Background color</label>
           <div id="replacementPicker" class="tool-file" hidden><button id="pickReplacement" type="button">CHOOSE BACKGROUND</button><span id="replacementName"></span></div>
           <label class="background-checkbox"><input id="cleanStripes" type="checkbox"> Remove moving diagonal stripes</label>
-          <button id="processBackground" class="tool-primary" type="submit" disabled>REMOVE BACKGROUND</button>
+          <button id="processBackground" data-button="primary" class="tool-primary" type="submit" disabled>REMOVE BACKGROUND</button>
         </fieldset>
       </form>
       <div id="backgroundPreview" class="background-preview" hidden>
@@ -99,7 +99,7 @@
       <p id="backgroundStatus" class="tool-status" role="status"></p>
       <button id="cancelBackground" class="tool-cancel" type="button" hidden>CANCEL</button>
     </section>
-    <section class="tool-card" aria-labelledby="downloadHeading">
+    <section data-background="dotted" class="tool-card" aria-labelledby="downloadHeading">
       <h2 id="downloadHeading">Video downloader</h2>
       <p>Save a YouTube video, Short, or public Instagram video as an MP4. The first download sets up yt-dlp and uses the included FFmpeg.</p>
       <form id="videoDownloadForm">
@@ -107,7 +107,7 @@
           <label for="videoLink">Video link</label>
           <input id="videoLink" type="url" placeholder="https://…" required maxlength="2047" autocomplete="off" spellcheck="false">
           <div class="tool-options">
-            <button id="startVideoDownload" class="tool-primary" type="submit">DOWNLOAD MP4</button>
+            <button id="startVideoDownload" data-button="primary" class="tool-primary" type="submit">DOWNLOAD MP4</button>
             <button id="updateDownloader" type="button" hidden>UPDATE DOWNLOADER</button>
           </div>
         </fieldset>
@@ -119,13 +119,13 @@
   </div>
   <p id="downloadsStatus" class="tool-status" role="status"></p>
 </section>
-</main><dialog id="renameDialog"><form id="renameForm"><h2>RENAME ANIMATION</h2><label for="renameValue">Name</label><input id="renameValue" type="text" maxlength="120" required autocomplete="off"><div id="renameError" role="status"></div><div class="rename-actions"><button id="renameCancel" type="button">CANCEL</button><button id="renameSave" type="submit">SAVE NAME</button></div></form></dialog><dialog id="workshopDialog" aria-labelledby="workshopUploadHeading">
+</main><div id="notice" aria-live="polite" aria-label="Dance Deck notifications"></div><div id="mediaDrop" data-background="checker" hidden>Drop media to add it to My Library</div><dialog id="renameDialog" data-background="dotted"><form id="renameForm"><h2>RENAME ANIMATION</h2><label for="renameValue">Name</label><input id="renameValue" type="text" maxlength="120" required autocomplete="off"><div id="renameError" role="status"></div><div class="rename-actions"><button id="renameCancel" type="button">CANCEL</button><button id="renameSave" data-button="primary" type="submit">SAVE NAME</button></div></form></dialog><dialog id="workshopDialog" aria-labelledby="workshopUploadHeading">
   <form id="workshopUploadForm">
-    <header class="workshop-header"><h2 id="workshopUploadHeading">Upload to Workshop</h2></header>
+    <header class="workshop-header" data-background="blue"><h2 id="workshopUploadHeading">Upload to Workshop</h2></header>
     <div class="workshop-body">
     <fieldset id="workshopUploadFields">
       <label for="workshopMode">Publish mode</label>
-      <select id="workshopMode"><option value="new">Create new item</option><option value="update">Update existing item</option></select>
+      <select data-picker id="workshopMode"><option value="new">Create new item</option><option value="update">Update existing item</option></select>
       <label for="workshopItemId" hidden>Existing Workshop ID</label>
       <input id="workshopItemId" inputmode="numeric" pattern="[0-9]{1,20}" maxlength="20" autocomplete="off" placeholder="Digits after id= in the Steam URL" aria-describedby="workshopUpdateHelp" hidden>
       <p id="workshopUpdateHelp" class="tool-hint" hidden>Choose files and fill in fields you want to replace. Leave other fields blank or set to Keep current.</p>
@@ -136,26 +136,26 @@
       <label for="workshopDescription">Description</label>
       <textarea id="workshopDescription" rows="4" maxlength="7999"></textarea>
       <label for="workshopVisibility">Visibility</label>
-      <select id="workshopVisibility"><option value="" hidden>Keep current</option><option value="0">Public</option><option value="1">Friends only</option><option value="2" selected>Private</option><option value="3">Unlisted</option></select>
+      <select data-picker id="workshopVisibility"><option value="" hidden>Keep current</option><option value="0">Public</option><option value="1">Friends only</option><option value="2" selected>Private</option><option value="3">Unlisted</option></select>
     </fieldset>
     <p id="workshopUploadStatus" role="status"></p>
     </div>
-    <footer class="workshop-actions">
+    <footer class="workshop-actions" data-background="dotted">
       <button id="workshopAgreement" type="button">Steam Workshop Agreement</button>
-      <button id="workshopView" type="button" hidden>View on Steam</button>
+      <button id="workshopView" data-button="secondary" type="button" hidden>View on Steam</button>
       <button id="workshopClose" type="button">Cancel</button>
-      <button id="workshopPublish" type="submit">Upload</button>
+      <button id="workshopPublish" data-button="primary" type="submit">Upload</button>
     </footer>
   </form>
 </dialog><dialog id="updateDialog" aria-labelledby="updateHeading">
-  <header class="workshop-header"><h2 id="updateHeading">Dance Deck updates</h2></header>
+  <header class="workshop-header" data-background="blue"><h2 id="updateHeading">Dance Deck updates</h2></header>
   <div class="workshop-body">
     <p id="updateStatus" role="status"></p>
     <label class="update-opt-out"><input id="hideUpdatePromptDialog" type="checkbox" disabled> Turn off startup update prompts</label>
   </div>
-  <footer class="workshop-actions">
+  <footer class="workshop-actions" data-background="dotted">
     <form method="dialog"><button type="submit">Close</button></form>
-    <button id="viewRelease" type="button" hidden>View release</button>
+    <button id="viewRelease" data-button="primary" type="button" hidden>View release</button>
   </footer>
 </dialog><script src="beat-motion.js"></script><script src="beat-clock.js"></script><script src="gpu-presenter.js"></script><script src="player.js"></script><script src="renderer.js"></script><script src="tools-panel.js"></script><script src="rhythm-drive.js"></script><script src="smart-audio.js"></script></body></html>
 

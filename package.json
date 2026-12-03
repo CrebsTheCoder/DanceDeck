@@ -1,6 +1,6 @@
 {
   "name": "dance-deck",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "private": true,
   "description": "Transparent desktop dancers with a bold neubrutalist library",
   "main": "app/desktop-entry.cjs",
@@ -9,7 +9,7 @@
     "build:desktop": "node tools/build-desktop.cjs",
     "build:installer": "powershell -NoProfile -ExecutionPolicy Bypass -File installer/build-installer.ps1",
     "test:desktop": "node tests/desktop-integration.cjs",
-    "start": "powershell -NoProfile -Command \"if (!(Test-Path 'build-webview2/Dance Deck.exe')) { throw 'Run npm run build:desktop first.' }; & './build-webview2/Dance Deck.exe'\"",
+    "start": "powershell -NoProfile -Command \"if (!(Test-Path 'build-native/Dance Deck.exe')) { throw 'Run npm run build:desktop first.' }; & './build-native/Dance Deck.exe'\"",
     "check": "node tools/check-js.cjs",
     "test": "node --test tests/*.test.cjs",
     "build:native": "dotnet publish native/DanceDeck.Renderer.csproj -c Release -r win-x64 --self-contained true -o native/publish",

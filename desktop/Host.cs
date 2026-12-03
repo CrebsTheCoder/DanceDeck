@@ -35,7 +35,10 @@ internal sealed class DesktopApp : ApplicationContext
     public DesktopApp(string[] args, EventWaitHandle wake, EventWaitHandle shutdown)
     {
         this.args = args; dispatcher.CreateControl(); job = Native.CreateKillJob();
-        var profile = Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "DanceDeck", Testing ? "WebView2-Test" : "WebView2");
+         var dataRoot = System.Environment.GetEnvironmentVariable("DANCEDECK_DATA");
+         var profile = string.IsNullOrEmpty(dataRoot)
+             ? Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "DanceDeck", Testing ? "WebView2-Test" : "WebView2")
+             : Path.Combine(dataRoot, "WebView2");
         Environment = CoreWebView2Environment.CreateAsync(null, profile, new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required"));
         tray = new NotifyIcon { Icon = new Icon(Path.Combine(root, "app", "assets", "icon.ico")), Text = "Dance Deck", Visible = true };
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowMain(); };
@@ -50,7 +53,7 @@ internal sealed class DesktopApp : ApplicationContext
         desktopTimer.Tick += (_, _) => { if (!exiting) Send(new { type = "desktop", value = DesktopState() }); }; desktopTimer.Start();
         ThreadPool.RegisterWaitForSingleObject(wake, (_, _) => Dispatch(() => { ShowMain(); Send(new { type = "second-instance", args = Array.Empty<string>() }); }), null, -1, false);
         ThreadPool.RegisterWaitForSingleObject(shutdown, (_, _) => Dispatch(Quit), null, -1, false);
-        if (Testing) _ = SelfTest();
+        if (Testing) _ = args.Contains("--benchmark") ? Benchmark() : args.Contains("--visual-test") ? VisualTest() : SelfTest();
     }
     void Dispatch(Action action) { if (!dispatcher.IsDisposed && dispatcher.IsHandleCreated) { try { dispatcher.BeginInvoke(action); } catch (InvalidOperationException) { } } }
     internal void Send(object value) { lock (writeLock) { try { if (!backend.HasExited) { backend.StandardInput.WriteLine(JsonSerializer.Serialize(value)); backend.StandardInput.Flush(); } } catch (IOException) { } } }
@@ -135,11 +138,29 @@ internal sealed class DesktopApp : ApplicationContext
             {
                 if (operation.GetString() == "diagnostic") { Log(m.GetProperty("text").GetString()!); return; }
                 if (!w.Main) return;
+                if (operation.GetString() == "import-media")
+                {
+                    var importId = m.GetProperty("id").GetInt32();
+                    try
+                    {
+                        var files = e.AdditionalObjects.Select(file => file switch
+                        {
+                            CoreWebView2File webFile => webFile.Path,
+                            FileInfo diskFile => diskFile.FullName,
+                            _ => ""
+                        }).ToArray();
+                        Send(new { type = "ipc", window = w.Id, id = importId, invoke = true, channel = "library-import-media", args = new[] { files } });
+                    }
+                    catch (Exception ex) { w.Post(new { type = "result", id = importId, error = ex.Message }); }
+                    return;
+                }
                 if (operation.GetString() == "audio-stop") StopAudio();
                 if (operation.GetString() == "audio-start") { try { StartAudio(w); w.Post(new { type = "result", id = m.GetProperty("id").GetInt32(), value = true }); } catch (Exception ex) { StopAudio(); w.Post(new { type = "result", id = m.GetProperty("id").GetInt32(), error = "System audio capture failed: " + ex.Message }); } }
                 return;
             }
-            Send(new { type = "ipc", window = w.Id, id = m.TryGetProperty("id", out var id) ? id.GetInt32() : 0, invoke = m.TryGetProperty("invoke", out var inv) && inv.GetBoolean(), channel = m.GetProperty("channel").GetString(), args = m.GetProperty("args") });
+            var channel = m.GetProperty("channel").GetString();
+            if (channel == "library-import-media") return;
+            Send(new { type = "ipc", window = w.Id, id = m.TryGetProperty("id", out var id) ? id.GetInt32() : 0, invoke = m.TryGetProperty("invoke", out var inv) && inv.GetBoolean(), channel, args = m.GetProperty("args") });
         }
         catch (Exception ex) { Log(ex.Message); }
     }
@@ -156,13 +177,59 @@ internal sealed class DesktopApp : ApplicationContext
     internal async void Quit() { if (exiting) return; exiting = true; StopAudio(); desktopTimer.Stop(); Send(new { type = "quit" }); await Task.WhenAny(backendExited.Task, Task.Delay(5000)); Finish(); }
     void Finish() { if (finished) return; finished = true; exiting = true; StopAudio(); desktopTimer.Stop(); foreach (var w in windows.Values.ToArray()) { w.AllowClose = true; w.Close(); } tray.Visible = false; tray.Dispose(); if (!backend.HasExited) backend.Kill(true); Native.CloseHandle(job); ExitThread(); }
     async Task<string> Poll(AppWindow w, string expression, DateTime deadline) { string value = "null"; while (value == "null") { if (DateTime.UtcNow > deadline) throw new Exception("Integration timed out: " + expression); await Task.Delay(100); value = await w.View!.CoreWebView2.ExecuteScriptAsync(expression); } return value; }
+    async Task Benchmark()
+    {
+        string folder = System.Environment.GetEnvironmentVariable("DANCEDECK_DATA")!;
+        var deadline = DateTime.UtcNow.AddSeconds(80);
+        async Task TakeSample(string phase, string sample)
+        {
+            string signal = Path.Combine(folder, phase);
+            File.WriteAllText(signal + ".json", sample);
+            while (!File.Exists(signal + ".sampled")) { if (DateTime.UtcNow > deadline) throw new TimeoutException(phase); await Task.Delay(80); }
+        }
+        try {
+            AppWindow? window;
+            while ((window = windows.Values.FirstOrDefault(w => w.Main && w.View?.CoreWebView2 != null)) == null) {
+                if (DateTime.UtcNow > deadline) throw new TimeoutException("WebView2 did not start.");
+                await Task.Delay(80);
+            }
+            window.Width = 1260; window.Height = 835; ShowMain();
+            await Poll(window, "document.querySelectorAll('.card').length === 18 ? true : null", deadline);
+            await window.View!.CoreWebView2.ExecuteScriptAsync("""
+                setLibraryPaused(false);
+                const benchGrid = document.getElementById('grid');
+                benchGrid.style.gridTemplateColumns = 'repeat(6,minmax(0,1fr))';
+                benchGrid.style.gridAutoRows = '200px';
+                benchGrid.style.gap = '10px';
+                for (const element of document.querySelectorAll('.preview')) element.style.height = '125px';
+                void 0;
+                """);
+            string library = await Poll(window, "[...players.values()].filter(r=>r.playing).length === 18 ? {cards:18,moving:18} : null", deadline);
+            await TakeSample("library", library);
+            await window.View.CoreWebView2.ExecuteScriptAsync("""
+                (async()=>{
+                  const files=await dance.library();
+                  const items=files.map((item,i)=>({id:String(i+1),title:item.name,preview:item.url,subscribers:10}));
+                  window.dance={...dance,search:async()=>({items,hasMore:false})};
+                  document.getElementById('steamTab').click();
+                  while(document.querySelectorAll('.workshop-card').length!==18)await new Promise(r=>setTimeout(r,50));
+                  for(const element of document.querySelectorAll('.preview')) element.style.height='125px';
+                  window.workshopStarted=true;
+                })();void 0;
+                """);
+            string workshop = await Poll(window, "window.workshopStarted && [...document.querySelectorAll('.workshop-card img')].filter(img=>img.complete&&img.naturalWidth).length===18 ? {cards:18,moving:18} : null", deadline);
+            await TakeSample("workshop", workshop);
+            File.WriteAllText(Path.Combine(folder, "self-test.json"), "{\"ok\":true}");
+        } catch (Exception error) { File.WriteAllText(Path.Combine(folder, "self-test.json"), JsonSerializer.Serialize(new { ok = false, error = error.ToString() })); }
+        finally { Quit(); }
+    }
     async Task<string> TestMediaTools(AppWindow main, DateTime deadline)
     {
         await main.View!.CoreWebView2.ExecuteScriptAsync("""
             window.__mediaTools=null;(async()=>{try{
               document.getElementById('toolsTab').click();
               const status=await dance.mediaTool('status');
-              if(status.modelReady||status.downloaderReady)throw Error('Fresh Tools profile already contains optional downloads');
+              if(Object.values(status.modelReady).some(Boolean)||status.downloaderReady)throw Error('Fresh Tools profile already contains optional downloads');
               if(document.getElementById('toolsPane').hidden||!document.getElementById('libraryPane').hidden)throw Error('Tools tab did not open');
               document.getElementById('videoLink').value='https://example.com/video.mp4';
               document.getElementById('videoDownloadForm').requestSubmit();
@@ -183,6 +250,91 @@ internal sealed class DesktopApp : ApplicationContext
         if (libraryReopened != "true") throw new Exception("Library tab did not reopen.");
         return result;
     }
+    async Task VisualTest()
+    {
+        string data = System.Environment.GetEnvironmentVariable("DANCEDECK_DATA")!;
+        string stateFile = Path.Combine(data, "visual-state.txt");
+        var deadline = DateTime.UtcNow.AddMinutes(3);
+        async Task Next(string state)
+        {
+            while (!File.Exists(stateFile) || File.ReadAllText(stateFile).Trim() != state) {
+                if (DateTime.UtcNow > deadline) throw new TimeoutException("Timed out waiting for visual state " + state);
+                await Task.Delay(50);
+            }
+            File.Delete(stateFile);
+        }
+        void Ready(string state, object detail) => File.WriteAllText(Path.Combine(data, $"visual-{state}-ready.json"), JsonSerializer.Serialize(detail));
+        async Task Inspect(AppWindow window, string state, string selector)
+        {
+            var expression = """
+                JSON.stringify({ viewport: [innerWidth, innerHeight], dpi: devicePixelRatio,
+                  elements: [...document.querySelectorAll(SELECTOR)].slice(0, 30).map(element => {
+                    const { x, y, width, height } = element.getBoundingClientRect();
+                    const { backgroundImage, boxShadow, font, transition, animation, cursor } = getComputedStyle(element);
+                    return { element: element.id || element.className || element.tagName,
+                      x, y, width, height, backgroundImage, boxShadow, font, transition, animation, cursor };
+                  }) })
+                """.Replace("SELECTOR", JsonSerializer.Serialize(selector));
+            var args = JsonSerializer.Serialize(new { expression, returnByValue = true });
+            var cdp = await window.View!.CoreWebView2.CallDevToolsProtocolMethodAsync("Runtime.evaluate", args);
+            using var response = JsonDocument.Parse(cdp);
+            var metrics = response.RootElement.GetProperty("result").GetProperty("value").GetString();
+            File.WriteAllText(Path.Combine(data, $"visual-{state}-computed.json"), metrics ?? "{}");
+        }
+        try {
+            AppWindow? main;
+            while ((main = windows.Values.FirstOrDefault(w => w.Main && w.View?.CoreWebView2 != null)) == null) {
+                if (DateTime.UtcNow > deadline) throw new TimeoutException("Main window did not load for visual comparison.");
+                await Task.Delay(50);
+            }
+            main.Width = 1220; main.Height = 850; ShowMain(); main.WindowState = FormWindowState.Maximized; main.Activate(); main.View!.Focus();
+            await Poll(main, "document.querySelectorAll('.card').length > 0 ? true : null", deadline);
+            await main.View.CoreWebView2.ExecuteScriptAsync("setLibraryPaused(false);void 0;");
+            await Poll(main, "[...players.values()].filter(r=>r.playing).length >= 6 ? true : null", deadline);
+            await Inspect(main, "library", "body, main, nav, nav button, #search, #grid, .card:first-child, .card:first-child .preview, .card:first-child .card-body, .card:first-child button");
+            Ready("library", new { cards = 18, animated = 18 });
+            await Next("character");
+            await main.View.CoreWebView2.ExecuteScriptAsync("""
+                window.__visualReady=false;
+                (async()=>{try{
+                  const items=await window.dance.library();
+                  for(const item of items.slice(0,2))await window.dance.spawn(item.id);
+                  await window.dance.configure(items[0].id);
+                  window.__visualReady=true;
+                }catch(e){window.__visualError=String(e.stack||e);}})();
+                """);
+            await Poll(main, "window.__visualReady === true || window.__visualError ? true : null", deadline);
+            if (await main.View.CoreWebView2.ExecuteScriptAsync("!!window.__visualError") == "true")
+                throw new InvalidOperationException(await main.View.CoreWebView2.ExecuteScriptAsync("window.__visualError"));
+            AppWindow? panel = null;
+            while ((panel = windows.Values.LastOrDefault(w => !w.Main && w.View?.CoreWebView2 != null)) == null) {
+                if (DateTime.UtcNow > deadline) throw new TimeoutException("Character controls did not open for visual comparison.");
+                await Task.Delay(50);
+            }
+            Ready("character", new { main = main.Bounds, controls = panel.Bounds });
+            await Inspect(panel, "character", "main, header, .identity, .setting, .alignment, .numeric, #size, #alignHeight");
+            await Next("workshop");
+            panel.Close();
+            await main.View.CoreWebView2.ExecuteScriptAsync("document.getElementById('steamTab').click();void 0;");
+            await Poll(main, "document.querySelectorAll('.workshop-card').length >= 6 ? true : null", deadline);
+            await Inspect(main, "workshop", ".toolbar, #search, #sort, #find, #workshopUpload, .workshop-card:first-child, .workshop-card:first-child button");
+            Ready("workshop", new { cards = 18 });
+            await Next("tools");
+            await main.View.CoreWebView2.ExecuteScriptAsync("document.getElementById('toolsTab').click();void 0;");
+            await Poll(main, "!document.getElementById('toolsPane').hidden ? true : null", deadline);
+            await Inspect(main, "tools", "#toolsPane, .tools-header, .tool-card, .tool-setup, #backgroundModel, #videoUrl");
+            Ready("tools", new { loaded = true });
+            await Next("settings");
+            await main.View.CoreWebView2.ExecuteScriptAsync("document.getElementById('localTab').click();document.getElementById('settings').open=true;void 0;");
+            await Poll(main, "document.getElementById('settings').open ? true : null", deadline);
+            await Inspect(main, "settings", ".settings-menu, .startup-setting, .switch, .beat-motion-controls, #beatIntensity, #beatOffset, .update-settings");
+            Ready("settings", new { opened = true });
+            await backendExited.Task;
+        } catch (Exception error) {
+            Log(error.ToString());
+            try { File.WriteAllText(Path.Combine(data, "visual-error.txt"), error.ToString()); } catch { }
+        }
+    }
     async Task SelfTest()
     {
         try
@@ -200,11 +352,52 @@ internal sealed class DesktopApp : ApplicationContext
             // Drive foreground state explicitly: an interactive user can otherwise
             // steal focus from this automated test and correctly pause its previews.
             await main.View.CoreWebView2.ExecuteScriptAsync("setLibraryPaused(false);void 0;");
-            await Task.Delay(2500);
+            var cardDesign = await main.View.CoreWebView2.ExecuteScriptAsync("""
+                (()=>{
+                  const card=document.querySelector('.card');
+                  const checkbox=card.querySelector('.card-heading input[type=checkbox]');
+                  if(!checkbox||!card.querySelector('.card-identity .tag')||checkbox.parentElement.nextElementSibling?.className!=='item-menu')return false;
+                  if(!document.querySelector('link[href="design.css"]').sheet)return false;
+                  if(CSS.supports('appearance','base-select')&&getComputedStyle(document.getElementById('sort')).appearance!=='base-select')return false;
+                  checkbox.click();
+                  if(!card.classList.contains('selected')||document.getElementById('librarySelection').hidden)return false;
+                  document.getElementById('clearSelection').click();
+                  return document.getElementById('librarySelection').hidden&&!document.querySelector('.card-heading input[type=checkbox]').checked;
+                })();
+                """);
+            if (cardDesign != "true") throw new Exception("Library card selection or shared dropdown styling did not load.");
+            await main.View.CoreWebView2.ExecuteScriptAsync("""
+                window.__preview=null;(async()=>{try{
+                  const grid=document.getElementById('grid');
+                  grid.style.gridTemplateColumns='repeat(6,minmax(0,1fr))';
+                  grid.style.gridAutoRows='105px';
+                  grid.style.gap='8px';
+                  for(const preview of grid.querySelectorAll('.preview'))preview.style.height='64px';
+                  for(const body of grid.querySelectorAll('.card-body'))body.style.padding='5px';
+                  const end=Date.now()+16000;
+                  const records=()=>[...players.values()].filter(r=>r.playing);
+                  while(records().length!==players.size){
+                    if(Date.now()>end)throw Error(`Only ${records().length} of ${players.size} previews playing in ${innerWidth}×${innerHeight}; ${[...players.values()].filter(r=>r.visible).length} visible`);
+                    await new Promise(r=>setTimeout(r,100));
+                  }
+                  const active=records();
+                  if(grid.querySelector('video'))throw Error('Library allocated a video element');
+                  if(active.some(r=>r.animation.naturalWidth>176||r.animation.naturalHeight>176))throw Error('Preview exceeded the size limit');
+                  const data=await fetch(active.at(-1).animation.src).then(r=>r.arrayBuffer());
+                  const decoder=new ImageDecoder({data,type:'image/webp'});
+                  try{
+                    await decoder.tracks.ready;
+                    if(decoder.tracks.selectedTrack.frameCount<2)throw Error('The last visible card is static');
+                  }finally{decoder.close();}
+                  window.__preview={ok:true,count:active.length};
+                }catch(e){window.__preview={error:e.message};}})();void 0;
+                """);
+            string preview = await Poll(main, "window.__preview", deadline);
+            if (!preview.Contains("\"ok\":true")) throw new Exception("Library preview failed: " + preview);
             using (var image = File.Create(Path.Combine(root, "self-test.png"))) await main.View.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, image);
             var visibleMemory = Native.MemoryTree();
-            await main.View.CoreWebView2.ExecuteScriptAsync("window.__preview={ok:[...players.values()].some(r=>r.player?.video?.readyState>=2&&!r.player.video.paused)};void 0;");
-            string preview = await Poll(main, "window.__preview", deadline); if (!preview.Contains("\"ok\":true")) throw new Exception("No automatic video preview: " + preview);
+            string fpsBadge = await Poll(main, "document.querySelector('.card-metadata .fps:not([hidden])')?.textContent ?? null", deadline);
+            if (fpsBadge != "\"12 FPS\"") throw new Exception("Unexpected APNG frame-rate badge: " + fpsBadge);
             await main.View.CoreWebView2.ExecuteScriptAsync("dance.library().then(items=>dance.configure(items[0].id));void 0;"); await Task.Delay(1000);
             AppWindow? panel = null;
             while ((panel = windows.Values.LastOrDefault(w => !w.Main && w.View?.CoreWebView2 != null)) == null) { if (DateTime.UtcNow > deadline) throw new Exception("Character controls did not become ready."); await Task.Delay(100); }
@@ -223,7 +416,7 @@ internal sealed class DesktopApp : ApplicationContext
                   if(!document.getElementById('beatSync').checked||document.getElementById('beatSync').disabled||smartAudio.context?.state!=='running')throw Error('Saved Beat Sync did not start automatically');
                   if(await dance.beatEnabledGet()!==true)throw Error('Beat Sync preference was lost');
                   await setBeatEnabled(false);
-                  if(await dance.beatEnabledGet()!==false)throw Error('Disabling Beat Sync was not saved');
+                   if(await dance.beatEnabledGet()!==false)throw Error('Disabling Beat Sync was not saved');
                   const select=document.getElementById('beatCurve');
                   if(select.value!=='auto')throw Error('Automatic curve is not the default');
                   const labels=[...select.options].map(o=>o.textContent);
@@ -238,10 +431,10 @@ internal sealed class DesktopApp : ApplicationContext
                   document.getElementById('beatIntensity').dispatchEvent(new Event('change'));
                   await setBeatEnabled(true);await new Promise(r=>setTimeout(r,1500));
                   const messages=smartAudio.messages,engine=smartAudio.engine;
-                  const saved=await dance.beatSettingsGet();
+                   const saved=await dance.beatSettingsGet();
                   if(saved.curve!=='bullet'||saved.intensity!==.9)throw Error('Curve preferences did not persist: '+JSON.stringify(saved));
                   select.value='auto';select.dispatchEvent(new Event('change'));
-                  dance.onBeat(s=>window.__testBeat=s);
+                   dance.onBeat(s=>window.__testBeat=s);
                   // Feed a silent synthetic 120 BPM bass train through both real analysis branches.
                   smartAudio.source.disconnect();
                   const c=smartAudio.context,b=c.createBuffer(1,c.sampleRate*5,c.sampleRate),samples=b.getChannelData(0);

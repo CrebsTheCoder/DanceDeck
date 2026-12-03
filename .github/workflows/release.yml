@@ -43,7 +43,7 @@ jobs:
         run: dotnet restore native/DanceDeck.Renderer.csproj -r win-x64
 
       - name: Restore desktop host
-        run: dotnet restore desktop/DanceDeck.Desktop.csproj -r win-x64
+        run: dotnet restore desktop/NativeUi/DanceDeck.NativeUi.csproj -r win-x64
 
       - name: Check JavaScript
         run: npm run check
@@ -71,15 +71,12 @@ jobs:
 
       - name: Package portable app
         run: |
-          # Include the signed runtime setup for PCs without WebView2 installed.
-          Copy-Item -LiteralPath installer/MicrosoftEdgeWebview2Setup.exe -Destination build-webview2/
           @'
           Extract this entire ZIP, then run Dance Deck.exe.
           Keep all files and folders together.
-          If Microsoft Edge WebView2 Runtime is missing, run MicrosoftEdgeWebview2Setup.exe first (requires internet).
           No Dance Deck installation is required. Preferences are saved in %APPDATA%/Dance Deck.
-          '@ | Set-Content -LiteralPath build-webview2/PORTABLE.txt
-          Compress-Archive -Path build-webview2/* -DestinationPath releases/Dance-Deck-Portable-win-x64.zip
+          '@ | Set-Content -LiteralPath build-native/PORTABLE.txt
+          Compress-Archive -Path build-native/* -DestinationPath releases/Dance-Deck-Portable-win-x64.zip
           Move-Item -LiteralPath 'releases/Dance Deck Setup.exe' -Destination releases/Dance-Deck-Setup-win-x64.exe
           Get-ChildItem releases -File | Get-FileHash -Algorithm SHA256 |
             ForEach-Object { '{0}  {1}' -f $_.Hash.ToLowerInvariant(), (Split-Path $_.Path -Leaf) } |

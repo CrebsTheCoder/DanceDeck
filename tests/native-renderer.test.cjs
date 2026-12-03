@@ -35,10 +35,12 @@ test('hiding the library aborts preview work and removes queued preview futures'
   const cache = new MediaCache('unused', { cores: 2, memory: 4 * 1024 ** 3 });
   let release;
   const running = cache.enqueue('poster', 1, () => new Promise(resolve => { release = resolve; }));
+  const queuedPoster = cache.enqueue('queued-poster', 1, () => assert.fail('cancelled poster ran'));
   const preview = cache.enqueue('preview', 2, () => assert.fail('cancelled preview ran'));
   const controller = new AbortController(); cache.previewControllers.add(controller);
   await new Promise(resolve => setImmediate(resolve));
   cache.cancelPreviews(); assert.ok(controller.signal.aborted);
+  await assert.rejects(queuedPoster, /Preview paused/);
   await assert.rejects(preview, /Preview paused/);
   release(); await running;
 });

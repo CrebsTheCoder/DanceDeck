@@ -1,8 +1,10 @@
 const $ = id => document.getElementById(id);
-let items = [], mode = 'local', page = 1, total = null, hasMore = false, request = 0, timer, signature = '';
-const workshopPages = new Map();
-let workshopKey = '';
+let items = [], mode = 'local', timer, signature = '';
+let workshopFeed;
+const workshopCards = new Map(), workshopFormats = new Map();
 const activeDownloads = new Map(), activePreparations = new Map();
+const selected = new Set(), pendingEdits = new Map();
+const activeNotices = new Set();
 function paintProgress(button, value) {
   const measured = Number.isFinite(value);
   value = measured ? Math.max(0, Math.min(1, value)) : 0;
@@ -34,14 +36,74 @@ async function mutateLibrary(operation) {
   finally { mutations--; if (!mutations) { signature = ''; await load(); } }
 }
 const players = new Map();
-let libraryHidden = document.hidden;
-let workshopStarted = 0, emptyTimer;
-function beginWorkshop() {
-  workshopStarted = performance.now(); clearTimeout(emptyTimer);
-  emptyTimer = setTimeout(() => { if (mode === 'steam' && !items.length) render(); }, 5010);
+let libraryHidden = document.hidden, libraryNeedsRender = false;
+function notice(text, action, kind = 'info') {
+  if (!text || (!action && activeNotices.has(text))) return;
+  const toast = document.createElement('div');
+  toast.className = 'toast';
+  toast.dataset.kind = kind;
+  toast.dataset.background = 'dotted';
+  if (!action) activeNotices.add(text);
+  const message = document.createElement('span');
+  message.textContent = text;
+  toast.append(message);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = action ? 'Undo' : 'Dismiss';
+  button.dataset.button = action ? 'primary' : 'secondary';
+  toast.append(button);
+  const duration = action ? 5000 : 6500;
+  const deadline = performance.now() + duration;
+  const remove = () => {
+    toast.remove();
+    if (!action) activeNotices.delete(text);
+  };
+  const timeout = setTimeout(() => {
+    remove();
+    if (action) run(action.commit);
+  }, duration);
+  button.onclick = () => {
+    if (action && performance.now() >= deadline) return;
+    clearTimeout(timeout);
+    remove();
+    if (action) action.undo();
+  };
+  const stack = $('notice');
+  stack.append(toast);
+  stack.scrollTop = stack.scrollHeight;
 }
-function notice(text) { $('notice').textContent = text; }
-async function run(fn) { try { await fn(); } catch (error) { notice(error.message || 'Please try again.'); } }
+async function run(fn) { try { await fn(); } catch (error) { notice(error.message || 'Please try again.', null, 'error'); } }
+function updateSelection() {
+  $('librarySelection').hidden = mode !== 'local' || !selected.size;
+  $('deleteSelected').textContent = `Delete selected (${selected.size})`;
+}
+function queueEdit(ids, edit, message, commit) {
+  for (const id of ids) pendingEdits.set(id, edit);
+  const clear = () => { for (const id of ids) pendingEdits.delete(id); };
+  notice(message, {
+    undo() { clear(); render(); },
+    async commit() {
+      try { await mutateLibrary(commit); }
+      finally { clear(); render(); }
+    }
+  }, edit.deleted ? 'delete' : 'rename');
+  render();
+}
+function queueDelete(ids) {
+  ids = ids.filter(id => !pendingEdits.has(id));
+  if (!ids.length) return;
+  for (const id of ids) selected.delete(id);
+  const label = ids.length === 1 ? '1 animation' : `${ids.length} animations`;
+  queueEdit(ids, { deleted: true }, `Deleting ${label} in 5 seconds.`, async () => {
+    let deleted = 0, failure;
+    for (const id of ids) {
+      try { await window.dance.deleteFromLibrary(id); deleted++; }
+      catch (error) { failure = error; }
+    }
+    if (deleted) notice(`Moved ${deleted === ids.length ? label : `${deleted} of ${ids.length} animations`} to the Recycle Bin.`);
+    if (failure) throw failure;
+  });
+}
 function previewColors(pixels) {
   const buckets = new Map();
   for (let i = 0; i < pixels.length; i += 4) {
@@ -81,7 +143,8 @@ function previewScale(pixels, width, height) {
   const extent = Math.max(2 * horizontal / width, 2 * vertical / height);
   return extent ? Math.min(1.4, Math.max(1, .85 / extent)) : 1;
 }
-function stylePreview(host, img) {
+const previewStyles = new Map();
+function stylePreview(host, img, key) {
   const canvas = document.createElement('canvas');
   const scale = Math.min(1, 32 / Math.max(img.naturalWidth, img.naturalHeight));
   canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
@@ -91,52 +154,76 @@ function stylePreview(host, img) {
   context.drawImage(img, 0, 0, canvas.width, canvas.height);
   const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
   const [primary, secondary] = previewColors(data);
-  if (primary) {
-    host.style.setProperty('--preview-primary', primary);
-    host.style.setProperty('--preview-secondary', secondary);
-  }
-  host.style.setProperty('--preview-scale', previewScale(data, canvas.width, canvas.height));
+  const style = [
+    ['--preview-primary', primary],
+    ['--preview-secondary', secondary],
+    ['--preview-scale', previewScale(data, canvas.width, canvas.height)],
+  ].filter(([, value]) => value !== undefined);
+  if (previewStyles.size >= 512) previewStyles.delete(previewStyles.keys().next().value);
+  previewStyles.set(key, style);
+  for (const [property, value] of style) host.style.setProperty(property, value);
 }
-// Animate every visible card; offscreen players are disposed by the observer.
+// Limit preparation work while allowing every visible card to animate.
+const maxPreviewRequests = 4;
+let pendingPreviewRequests = 0;
 function stopPreview(record) {
-  clearTimeout(record.hoverTimer); record.generation = (record.generation || 0) + 1;
-  record.player?.destroy(); record.player = null;
+  record.generation = (record.generation || 0) + 1;
+  record.animation?.removeAttribute('src');
+  record.animation?.remove();
+  record.animation = null;
+  record.playing = false;
   if (record.poster) record.poster.hidden = false;
 }
 function refreshPreviews() {
-  if (libraryHidden || document.hidden) return;
-  const visible = [...players.entries()].filter(([, record]) => record.visible && !record.failed);
-  const wanted = new Set(visible.map(([, record]) => record));
-  for (const [host, record] of players) {
-    record.wanted = wanted.has(record);
-    if (record.wanted && !record.player && !record.previewPending) startPreview(record, host);
-    else if (!record.wanted && (record.player || record.previewPending)) stopPreview(record);
+  if (libraryHidden || document.hidden || pendingPreviewRequests >= maxPreviewRequests) return;
+  const waiting = [...players].filter(([, record]) => record.visible && !record.failed && !record.animation && !record.previewPending);
+  waiting.sort(([, a], [, b]) => Number(!!b.hovered) - Number(!!a.hovered) || b.intersection - a.intersection);
+  for (const [host, record] of waiting.slice(0, maxPreviewRequests - pendingPreviewRequests)) {
+    void startPreview(record, host);
   }
 }
 async function startPreview(record, host) {
-  if (record.previewPending || libraryHidden) return;
+  pendingPreviewRequests++;
   record.previewPending = true;
   const generation = record.generation || 0;
+  const current = () => generation === (record.generation || 0) && record.visible && players.get(host) === record && !libraryHidden && !document.hidden;
   try {
     const media = await window.dance.mediaSource(record.item.id, true);
-    if (!media || generation !== (record.generation || 0) || !record.wanted || players.get(host) !== record || libraryHidden || document.hidden) return;
-    record.player = new AnimationPlayer(host, media.url, media.format, { fps: record.item.fps ?? 0, maxSize: 260, mediaInfo: media });
-    await record.player.start();
-    if (record.poster && record.player && !record.player.error) record.poster.hidden = true;
-  } catch (error) {
-    if (generation === (record.generation || 0) && players.get(host) === record && !libraryHidden && error.message !== 'Preview paused.') { host.title = error.message; record.failed = true; }
-  } finally {
-    record.previewPending = false;
-    if (players.get(host) === record && !libraryHidden) {
-      clearTimeout(record.retryTimer); record.retryTimer = setTimeout(refreshPreviews, 800);
+    if (!current()) return;
+    const animation = new Image();
+    animation.alt = record.item.name;
+    record.animation = animation;
+    animation.src = media.url;
+    await animation.decode();
+    if (!current()) return;
+    host.append(animation);
+    record.playing = true;
+    if (record.poster) record.poster.hidden = true;
+    if (!record.previewStyled) {
+      stylePreview(host, animation, record.item.url);
+      record.previewStyled = true;
     }
+    host.dispatchEvent(new CustomEvent('animation-info', { detail: {
+      format: media.originalFormat, sourceTiming: media.sourceTiming, frames: media.frameCount,
+    } }));
+  } catch (error) {
+    if (current() && error.message !== 'Preview paused.') {
+      host.title = error.message;
+      record.failed = true;
+      stopPreview(record);
+    }
+  } finally {
+    pendingPreviewRequests--;
+    record.previewPending = false;
+    refreshPreviews();
   }
 }
-const observerOptions = { rootMargin: '0px', threshold: .1 };
+const observerOptions = { rootMargin: '0px', threshold: [.1, .5, .9] };
 // Geometric intersection is reliable across minimize/restore and occlusion changes.
 const observer = new IntersectionObserver(entries => {
   for (const entry of entries) {
-    const record = players.get(entry.target); if (!record || libraryHidden) continue;
+    const record = players.get(entry.target); if (!record || libraryHidden || document.hidden) continue;
+    record.intersection = entry.intersectionRatio;
     record.visible = entry.isIntersecting && entry.intersectionRatio >= .1;
     if (record.visible && !record.poster && !record.pending) {
       record.pending = true;
@@ -145,24 +232,33 @@ const observer = new IntersectionObserver(entries => {
         const img = new Image(); img.alt = record.item.name; record.poster = img;
         if (!record.previewStyled) img.onload = () => {
           if (record.poster !== img || players.get(entry.target) !== record) return;
-          stylePreview(entry.target, img);
+          stylePreview(entry.target, img, record.item.url);
           record.previewStyled = true;
         };
         img.src = url;
-        img.hidden = !!record.player && !record.player.error; entry.target.prepend(img);
+        img.hidden = !!record.playing; entry.target.prepend(img);
       }).catch(error => { entry.target.title = error.message; }).finally(() => record.pending = false);
     } else if (!record.visible) { stopPreview(record); record.poster?.remove(); record.poster = null; }
   }
   refreshPreviews();
 }, observerOptions);
-function cleanup() { observer.disconnect(); for (const record of players.values()) { clearTimeout(record.retryTimer); stopPreview(record); } players.clear(); }
+function cleanup() { observer.disconnect(); for (const record of players.values()) stopPreview(record); players.clear(); }
 function setLibraryPaused(paused) {
   paused = paused || document.hidden;
   if (libraryHidden === paused) return;
   libraryHidden = paused;
   if (paused) {
-    cleanup();
-    // Freeze remote animated thumbnails as well as local video previews.
+    observer.disconnect();
+    observer.takeRecords();
+    for (const record of players.values()) {
+      record.visible = record.hovered = false;
+      stopPreview(record);
+    }
+    if (mode === 'steam') {
+      workshopObserver.disconnect();
+      workshopCards.clear();
+    }
+    // Freeze remote animated thumbnails as well as local previews.
     for (const img of document.querySelectorAll('.preview img[src^="https:"]')) {
       const canvas = document.createElement('canvas');
       const factor = Math.min(1, 256 / Math.max(img.naturalWidth || 256, img.naturalHeight || 256));
@@ -171,138 +267,302 @@ function setLibraryPaused(paused) {
       try { if (img.complete && img.naturalWidth) canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height); } catch {}
       img.removeAttribute('src'); img.replaceWith(canvas);
     }
+  } else if (mode === 'local' && players.size && !libraryNeedsRender) {
+    for (const host of players.keys()) observer.observe(host);
   } else render();
 }
 function render() {
-  if (libraryHidden || document.hidden) return;
+  updateSelection();
+  if (mode === 'tools') return;
+  if (libraryHidden || document.hidden) {
+    libraryNeedsRender = true;
+    return;
+  }
+  libraryNeedsRender = false;
+  if (mode === 'steam') { renderWorkshop(); return; }
   cleanup(); $('grid').replaceChildren();
-  const filtered = mode === 'local' ? items.filter(i => i.name.toLowerCase().includes($('search').value.toLowerCase())) : items;
-  if (!filtered.length) {
+  const query = $('search').value.toLowerCase();
+  const filtered = items.filter(item => !pendingEdits.get(item.id)?.deleted)
+    .map(item => pendingEdits.has(item.id) ? { ...item, name: pendingEdits.get(item.id).name } : item)
+    .filter(item => item.name.toLowerCase().includes(query));
+  if (!filtered.length && signature) {
     const empty = document.createElement('div'); empty.className = 'empty';
-    empty.textContent = mode === 'local' ? 'No matching animations. Add a folder to get started.' : performance.now() - workshopStarted < 5000 ? 'Loading\u2026' : "Hey it's empty. Try finding something else!";
+    empty.textContent = 'No matching animations. Drop media here or add a folder.';
     $('grid').append(empty);
   }
-  for (const item of filtered) {
-    const card = document.createElement('article'); card.className = 'card';
-    const preview = document.createElement('div'); preview.className = 'preview';
-    if (item.url) {
-      const record = { item, player: null }; players.set(preview, record); observer.observe(preview);
-    }
-    else if (item.preview) {
-      const img = document.createElement('img'); img.src = item.preview; img.alt = item.title; img.loading = 'lazy'; img.decoding = 'async';
-      img.onerror = () => { img.remove(); preview.append(document.createTextNode('NO PREVIEW')); };
-      preview.append(img);
-    }
-    const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = item.format || item.formats?.join(' / ') || ''; tag.hidden = !tag.textContent; preview.append(tag);
-    const fps = document.createElement('span'); fps.className = 'fps'; fps.textContent = item.url ? item.fps === 0 ? 'ORIGINAL TIMING' : `${item.fps ?? 45} FPS` : ''; fps.hidden = !fps.textContent; preview.append(fps);
-    preview.addEventListener('animation-info', event => { tag.textContent = event.detail.format; fps.textContent = event.detail.frames > 1 ? event.detail.fps ? `${event.detail.fps} FPS` : 'ORIGINAL TIMING' : 'STILL IMAGE'; });
-    const body = document.createElement('div'); body.className = 'card-body';
-    const title = document.createElement('h3'); title.textContent = item.name || item.title; title.title = title.textContent;
-    const stats = document.createElement('small'); stats.className = 'stats';
-    stats.textContent = item.subscribers !== null && item.subscribers !== undefined ? `${item.subscribers.toLocaleString()} subscribers${item.bytes ? ` \u00b7 ${(item.bytes / 1048576).toFixed(1)} MB` : ''}` : item.bytes ? `${(item.bytes / 1048576).toFixed(1)} MB` : '';
-    stats.title = 'Steam subscriber count; not a count of file downloads.';
-    const button = document.createElement('button'); button.textContent = mode === 'local' ? 'ADD TO DESKTOP' : activeDownloads.has(item.id) ? 'DOWNLOADING\u2026' : 'DOWNLOAD';
-    if (mode !== 'local' && activeDownloads.has(item.id)) button.disabled = true;
-    const local = mode === 'local';
-    button.dataset.progressId = item.id; button.dataset.progressLocal = String(local);
-    const pending = local ? activePreparations : activeDownloads;
-    if (pending.has(item.id)) { paintProgress(button, pending.get(item.id)); }
-    button.onclick = () => run(async () => {
-      if (local) { activePreparations.set(item.id, .02); paintProgress(button, .02); try { await window.dance.spawn(item.id); notice(''); } finally { activePreparations.delete(item.id); clearProgress(button); button.textContent = 'ADD TO DESKTOP'; for (const other of document.querySelectorAll('[data-progress-id]')) if (other.dataset.progressId === String(item.id) && other.dataset.progressLocal === 'true') { clearProgress(other); other.textContent = 'ADD TO DESKTOP'; } } }
-      else {
-        activeDownloads.set(item.id, null); render(); notice(`${activeDownloads.size} pack downloads running`);
-        try { const result = await window.dance.download(item.id); item.formats = result.formats; notice(result.count ? `Downloaded \u00b7 ${result.count} animations added to My Library.` : 'Downloaded. No playable images or MP4/WebM videos were found in this pack.'); }
-        finally { activeDownloads.delete(item.id); render(); if (activeDownloads.size) notice(`${activeDownloads.size} pack downloads running`); }
-      }
-    });
-    const heading = document.createElement('div'); heading.className = 'card-heading'; heading.append(title);
-    if (local) {
-      const menu = document.createElement('details'); menu.className = 'item-menu';
-      const toggle = document.createElement('summary'); toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>'; toggle.title = 'Animation options'; toggle.setAttribute('aria-label', `Options for ${item.name}`);
-      const options = document.createElement('div'); options.className = 'item-options';
-      const configure = document.createElement('button'); configure.textContent = 'Configure'; configure.onclick = () => { menu.open = false; run(() => window.dance.configure(item.id)); };
-      const rename = document.createElement('button'); rename.textContent = 'Rename'; rename.onclick = () => { menu.open = false; $('renameDialog').dataset.assetId = item.id; $('renameValue').value = item.name; $('renameError').textContent = ''; $('renameDialog').showModal(); window.dance.libraryModal(true); $('renameValue').focus(); $('renameValue').select(); };
-      const remove = document.createElement('button'); remove.className = 'delete-item'; remove.textContent = 'Delete'; remove.title = 'Move this file to the Recycle Bin'; remove.onclick = () => run(async () => { menu.open = false; await mutateLibrary(() => window.dance.deleteFromLibrary(item.id)); notice('Moved to the Recycle Bin.'); });
-      options.append(configure, rename, remove); menu.append(toggle, options); heading.append(menu);
-    }
-    body.append(heading, stats, button); card.append(preview, body); $('grid').append(card);
-  }
-  $('pager').hidden = mode !== 'steam';
-  $('previous').disabled = page <= 1; $('next').disabled = !hasMore;
-  $('pageLabel').textContent = `PAGE ${page}${total !== null ? ` / ${Math.max(1, Math.ceil(total / 30))} \u00b7 ${total.toLocaleString()} ITEMS` : ''}`;
+  for (const item of filtered) $('grid').append(createCard(item, true));
 }
-async function load(silent = false) {
+function createCard(item, local) {
+  const card = document.createElement('article'); card.className = local ? 'card' : 'card workshop-card';
+  const preview = document.createElement('div'); preview.className = 'preview';
+  if (item.url) {
+    const appearance = previewStyles.get(item.url);
+    if (appearance) for (const [property, value] of appearance) preview.style.setProperty(property, value);
+    const record = { item, previewStyled: !!appearance };
+    players.set(preview, record);
+    preview.onpointerenter = () => { record.hovered = true; refreshPreviews(); };
+    preview.onpointerleave = () => { record.hovered = false; refreshPreviews(); };
+    observer.observe(preview);
+  }
+  else if (item.preview) {
+    const img = document.createElement('img'); img.src = item.preview; img.alt = item.title; img.loading = 'lazy'; img.decoding = 'async';
+    img.onerror = () => { img.remove(); preview.append(document.createTextNode('NO PREVIEW')); };
+    preview.append(img);
+  }
+  const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = item.format || item.formats?.join(' / ') || ''; tag.hidden = !tag.textContent;
+  const fps = document.createElement('span');
+  fps.className = 'fps';
+  fps.hidden = true;
+  preview.addEventListener('animation-info', ({ detail }) => {
+    tag.textContent = detail.format;
+    tag.hidden = !tag.textContent;
+    const timing = detail.sourceTiming;
+    if (timing?.rate) {
+      const rate = timing.rate.toLocaleString(undefined, { maximumFractionDigits: 2 });
+      fps.textContent = rate + (timing.average ? ' FPS AVG' : ' FPS');
+    } else if (timing?.still || detail.frames === 1) fps.textContent = 'STILL IMAGE';
+    fps.hidden = !fps.textContent;
+  });
+  const body = document.createElement('div'); body.className = 'card-body'; body.dataset.background = 'dotted';
+  const title = document.createElement('h3'); title.textContent = item.name || item.title; title.title = title.textContent;
+  const stats = document.createElement('small'); stats.className = 'stats';
+  stats.textContent = item.subscribers !== null && item.subscribers !== undefined ? `${item.subscribers.toLocaleString()} subscribers${item.bytes ? ` \u00b7 ${(item.bytes / 1048576).toFixed(1)} MB` : ''}` : item.bytes ? `${(item.bytes / 1048576).toFixed(1)} MB` : '';
+  stats.title = 'Steam subscriber count; not a count of file downloads.';
+  const button = document.createElement('button'); button.textContent = local ? 'ADD TO DESKTOP' : activeDownloads.has(item.id) ? 'DOWNLOADING\u2026' : 'DOWNLOAD';
+  if (!local && activeDownloads.has(item.id)) button.disabled = true;
+  button.dataset.button = 'primary';
+  button.dataset.progressId = item.id; button.dataset.progressLocal = String(local);
+  const pending = local ? activePreparations : activeDownloads;
+  if (pending.has(item.id)) { paintProgress(button, pending.get(item.id)); }
+  button.onclick = () => run(async () => {
+    if (local) { activePreparations.set(item.id, .02); paintProgress(button, .02); try { await window.dance.spawn(item.id); } finally { activePreparations.delete(item.id); clearProgress(button); button.textContent = 'ADD TO DESKTOP'; for (const other of document.querySelectorAll('[data-progress-id]')) if (other.dataset.progressId === String(item.id) && other.dataset.progressLocal === 'true') { clearProgress(other); other.textContent = 'ADD TO DESKTOP'; } } }
+    else {
+      activeDownloads.set(item.id, null); render();
+      try { const result = await window.dance.download(item.id); workshopFormats.set(item.id, result.formats); notice(result.count ? `Downloaded \u00b7 ${result.count} animations added to My Library.` : 'Downloaded. No playable images or MP4/WebM videos were found in this pack.', null, result.count ? 'success' : 'info'); }
+      finally { activeDownloads.delete(item.id); render(); }
+    }
+  });
+  const heading = document.createElement('div'); heading.className = 'card-heading';
+  const identity = document.createElement('div'); identity.className = 'card-identity';
+  const metadata = document.createElement('div'); metadata.className = 'card-metadata';
+  metadata.append(tag, fps); identity.append(title, metadata); heading.append(identity);
+  if (local) {
+    const label = document.createElement('label');
+    label.className = 'select-animation';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.setAttribute('aria-label', `Select ${item.name}`);
+    checkbox.checked = selected.has(item.id);
+    checkbox.disabled = pendingEdits.has(item.id);
+    card.classList.toggle('selected', checkbox.checked);
+    checkbox.onchange = () => {
+      if (checkbox.checked) selected.add(item.id);
+      else selected.delete(item.id);
+      card.classList.toggle('selected', checkbox.checked);
+      updateSelection();
+    };
+    label.append(checkbox);
+    heading.append(label);
+    const menu = document.createElement('details'); menu.className = 'item-menu';
+    const toggle = document.createElement('summary'); toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>'; toggle.title = 'Animation options'; toggle.setAttribute('aria-label', `Options for ${item.name}`);
+    const options = document.createElement('div'); options.className = 'item-options'; options.dataset.background = 'dotted';
+    const configure = document.createElement('button'); configure.textContent = 'Configure'; configure.onclick = () => { menu.open = false; run(() => window.dance.configure(item.id)); };
+    const rename = document.createElement('button'); rename.textContent = 'Rename'; rename.dataset.button = 'primary'; rename.onclick = () => { menu.open = false; $('renameDialog').dataset.assetId = item.id; $('renameValue').value = item.name; $('renameError').textContent = ''; $('renameDialog').showModal(); window.dance.libraryModal(true); $('renameValue').focus(); $('renameValue').select(); };
+    const remove = document.createElement('button'); remove.dataset.button = 'danger'; remove.textContent = 'Delete'; remove.title = 'Move this file to the Recycle Bin'; remove.onclick = () => queueDelete([item.id]);
+    rename.disabled = remove.disabled = pendingEdits.has(item.id);
+    options.append(configure, rename, remove); menu.append(toggle, options); heading.append(menu);
+  }
+  body.append(heading, stats, button); card.append(preview, body);
+  return card;
+}
+async function load() {
   if (mutations || mode !== 'local') return;
   const revision = ++libraryRevision;
   const data = await window.dance.library(); if (revision !== libraryRevision || mutations || mode !== 'local') return;
   const next = JSON.stringify(data.map(i => [i.id, i.name, i.fps]));
-  if (next !== signature) { items = data; signature = next; render(); }
-  if (!silent) notice('');
+  if (next !== signature) {
+    const available = new Set(data.map(item => item.id));
+    for (const id of selected) if (!available.has(id)) selected.delete(id);
+    items = data; signature = next; render();
+  }
 }
 function tab(next) {
   if (mode === next) return;
   clearTimeout(timer);
   libraryRevision++;
-  request++; mode = next; items = []; signature = ''; page = 1; $('search').value = '';
+  workshopFeed = null;
+  workshopObserver.disconnect();
+  workshopCards.clear();
+  $('workshopFeed').hidden = true;
+  cleanup();
+  mode = next; items = []; signature = ''; $('search').value = '';
   $('libraryPane').hidden = mode === 'tools';
   $('toolsPane').hidden = mode !== 'tools';
+  updateSelection();
   for (const [name, id] of [['local', 'localTab'], ['steam', 'steamTab'], ['tools', 'toolsTab']]) {
     $(id).classList.toggle('active', mode === name);
     if (mode === name) $(id).setAttribute('aria-current', 'page');
     else $(id).removeAttribute('aria-current');
   }
   if (mode === 'tools') {
-    cleanup();
     $('grid').replaceChildren();
     return;
   }
-  if (mode === 'steam') beginWorkshop();
-  $('workshopUpload').hidden = $('find').hidden = $('sort').hidden = mode === 'local'; notice(''); if (mode === 'local') render();
-  run(mode === 'local' ? load : () => searchSteam(1));
+  $('workshopUpload').hidden = $('find').hidden = $('sort').hidden = mode === 'local';
+  if (mode === 'local') {
+    $('grid').replaceChildren();
+    run(load);
+  }
+  else startWorkshop();
 }
-function searchOptions(nextPage) {
-  return { query: $('search').value.trim().slice(0, 120), page: nextPage, sort: $('sort').value === 'popular' ? 'popular' : 'recent' };
+function searchOptions() {
+  return { query: $('search').value.trim().slice(0, 120), sort: $('sort').value === 'popular' ? 'popular' : 'recent' };
 }
-function showWorkshop(result) {
-  const changed = JSON.stringify([items, page, total, hasMore]) !== JSON.stringify([result.items, result.page, result.total, result.hasMore]);
-  items = result.items; page = result.page; total = result.total; hasMore = result.hasMore;
-  if (changed) render();
+
+const workshopObserver = new IntersectionObserver(entries => {
+  if (!workshopFeed?.error && entries.some(entry => entry.isIntersecting)) void loadWorkshopBatch();
+}, { rootMargin: '0px 0px 600px' });
+
+function startWorkshop() {
+  const options = searchOptions();
+  workshopObserver.disconnect();
+  workshopCards.clear();
+  $('grid').replaceChildren();
+  window.scrollTo({ top: 0, behavior: 'instant' });
+  workshopFeed = { options, pages: new Map(), nextPage: 1, more: true, loading: false, error: '' };
+  void loadWorkshopBatch();
 }
-async function searchSteam(nextPage = 1) {
-  const token = ++request, options = searchOptions(nextPage), key = JSON.stringify(options);
-  const cached = workshopPages.get(key), samePage = workshopKey === key;
-  workshopKey = key;
-  if (cached) showWorkshop(cached);
-  else if (!samePage || !items.length) { beginWorkshop(); items = []; render(); }
-  try {
-    const result = await window.dance.search(options);
-    workshopPages.set(key, result);
-    if (token !== request || mode !== 'steam') return;
-    showWorkshop(result); notice('');
-  } catch (error) {
-    if (token === request && mode === 'steam' && !cached && !items.length) throw error;
+
+function renderWorkshop() {
+  const feed = workshopFeed;
+  if (!feed) return;
+  const grid = $('grid');
+  const seen = new Set();
+  let nextNode = grid.firstChild;
+  for (const batch of feed.pages.values()) {
+    for (const item of batch.items) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      const formats = workshopFormats.get(item.id) ?? item.formats;
+      const signature = JSON.stringify([item, formats, activeDownloads.has(item.id)]);
+      let card = workshopCards.get(item.id);
+      if (card?.signature !== signature) {
+        const node = createCard({ ...item, formats }, false);
+        if (card) {
+          if (nextNode === card.node) nextNode = node;
+          card.node.replaceWith(node);
+        }
+        card = { node, signature };
+        workshopCards.set(item.id, card);
+      }
+      if (card.node !== nextNode) grid.insertBefore(card.node, nextNode);
+      nextNode = card.node.nextSibling;
+    }
+  }
+  while (nextNode) {
+    const node = nextNode;
+    nextNode = node.nextSibling;
+    node.remove();
+  }
+  for (const id of workshopCards.keys()) if (!seen.has(id)) workshopCards.delete(id);
+
+  $('workshopFeed').hidden = false;
+  $('workshopStatus').textContent = feed.error || (feed.loading
+    ? 'Loading Workshop items…'
+    : !seen.size && !feed.more ? 'No Workshop items found.' : '');
+  $('workshopRetry').hidden = !feed.error;
+  syncWorkshopObserver();
+}
+
+function syncWorkshopObserver() {
+  workshopObserver.disconnect();
+  if (mode === 'steam' && workshopFeed?.more && !workshopFeed.loading && !workshopFeed.error && !libraryHidden && !document.hidden) {
+    workshopObserver.observe($('workshopFeed'));
   }
 }
+
+async function loadWorkshopBatch() {
+  const feed = workshopFeed;
+  if (mode !== 'steam' || !feed?.more || feed.loading || libraryHidden || document.hidden) return;
+  const page = feed.nextPage;
+  feed.loading = true;
+  feed.error = '';
+  renderWorkshop();
+  try {
+    const result = await window.dance.search({ ...feed.options, page });
+    if (workshopFeed !== feed) return;
+    // A background update can arrive before the cached IPC response.
+    if (!feed.pages.has(page)) feed.pages.set(page, result);
+    feed.nextPage++;
+    feed.more = feed.pages.get(page).hasMore && page < 10000;
+  } catch (error) {
+    if (workshopFeed === feed) feed.error = error.message || 'Could not load Workshop items.';
+  } finally {
+    feed.loading = false;
+    if (workshopFeed === feed && !libraryHidden && !document.hidden) renderWorkshop();
+  }
+}
+
 window.dance.onWorkshopUpdated(({ options, result }) => {
-  const key = JSON.stringify(options); workshopPages.set(key, result);
-  if (mode === 'steam' && workshopKey === key) showWorkshop(result);
+  const feed = workshopFeed;
+  if (mode !== 'steam' || !feed || options.query !== feed.options.query || options.sort !== feed.options.sort) return;
+  if (!feed.pages.has(options.page) && !(feed.loading && options.page === feed.nextPage)) return;
+  feed.pages.set(options.page, result);
+  if (options.page === feed.nextPage - 1) feed.more = result.hasMore && options.page < 10000;
+  if (!libraryHidden && !document.hidden) renderWorkshop();
 });
-setInterval(() => { if (mode === 'steam' && !document.hidden && !libraryHidden) run(() => searchSteam(page)); }, 60000);
+$('workshopRetry').onclick = () => void loadWorkshopBatch();
 $('add').onclick = () => run(async () => { await window.dance.addFolder(); if (mode !== 'local') tab('local'); else { signature = ''; await load(); } });
+$('clearSelection').onclick = () => {
+  selected.clear();
+  render();
+};
+$('deleteSelected').onclick = () => queueDelete([...selected]);
+const mediaDrop = $('mediaDrop');
+document.addEventListener('dragover', event => {
+  if (!event.dataTransfer.types.includes('Files')) return;
+  event.preventDefault();
+  const modalOpen = !!document.querySelector('dialog[open]');
+  event.dataTransfer.dropEffect = modalOpen ? 'none' : 'copy';
+  mediaDrop.hidden = modalOpen;
+});
+document.addEventListener('dragleave', event => {
+  if (!event.relatedTarget) mediaDrop.hidden = true;
+});
+document.addEventListener('drop', event => {
+  mediaDrop.hidden = true;
+  if (!event.dataTransfer.types.includes('Files')) return;
+  event.preventDefault();
+  if (document.querySelector('dialog[open]')) return;
+  const files = [...event.dataTransfer.files];
+  if (!files.length) return;
+  run(async () => {
+    const { imported, skipped } = await mutateLibrary(() => window.dance.importMedia(files));
+    if (imported && mode !== 'local') tab('local');
+    const result = imported ? `Added ${imported} ${imported === 1 ? 'file' : 'files'} to My Library.` : 'No playable files were imported. Try GIF, APNG, WebP, PNG, MP4, WebM, or M4V.';
+    notice(imported && skipped ? `${result} Skipped ${skipped} ${skipped === 1 ? 'file' : 'files'}.` : result, null, imported ? 'success' : 'error');
+  });
+});
 $('localTab').onclick = () => tab('local'); $('steamTab').onclick = () => tab('steam');
 $('toolsTab').onclick = () => tab('tools');
-$('search').oninput = () => { clearTimeout(timer); if (mode === 'local') render(); else { request++; timer = setTimeout(() => run(() => searchSteam(1)), 450); } };
-$('search').onkeydown = event => { if (event.key === 'Enter' && mode === 'steam') { clearTimeout(timer); run(() => searchSteam(1)); } };
-$('find').onclick = () => { clearTimeout(timer); run(() => searchSteam(1)); };
-$('sort').onchange = () => run(() => searchSteam(1));
-$('previous').onclick = () => run(() => searchSteam(page - 1)); $('next').onclick = () => run(() => searchSteam(page + 1));
-for (const action of ['unlock', 'clear']) $(action).onclick = () => run(async () => { $('settings').open = false; await window.dance.stage(action); notice(''); });
+$('search').oninput = () => {
+  clearTimeout(timer);
+  if (mode === 'local') { render(); return; }
+  workshopFeed = null;
+  workshopObserver.disconnect();
+  $('workshopFeed').hidden = true;
+  timer = setTimeout(startWorkshop, 450);
+};
+$('search').onkeydown = event => { if (event.key === 'Enter' && mode === 'steam') $('find').click(); };
+$('find').onclick = () => { clearTimeout(timer); startWorkshop(); };
+$('sort').onchange = () => { clearTimeout(timer); startWorkshop(); };
+for (const action of ['unlock', 'clear']) $(action).onclick = () => run(async () => { $('settings').open = false; await window.dance.stage(action); });
 window.dance.onStage(data => { $('count').textContent = data.length; });
 document.addEventListener('click', event => { if (!$('settings').contains(event.target)) $('settings').open = false; });
 document.addEventListener('keydown', event => { if (event.key === 'Escape') $('settings').open = false; });
 window.dance.onPrepareProgress(data => updateProgress(data.id, data.progress, true));
-window.dance.onDownloadProgress(data => { if (activeDownloads.has(data.id)) { const percent = data.message.match(/(\d+)%/); if (percent) updateProgress(data.id, Number(percent[1]) / 100, false); notice(`${activeDownloads.size} downloading \u00b7 ${data.message}`); } });
-window.addEventListener('focus', () => { if (mode === 'local') run(() => load(true)); });
+window.dance.onDownloadProgress(data => { if (activeDownloads.has(data.id)) { const percent = data.message.match(/(\d+)%/); if (percent) updateProgress(data.id, Number(percent[1]) / 100, false); } });
+window.addEventListener('focus', () => { if (mode === 'local') run(load); });
 window.dance.onLibraryHidden(hidden => {
   setLibraryPaused(hidden);
   if (!hidden) checkStartupUpdate();
@@ -310,7 +570,7 @@ window.dance.onLibraryHidden(hidden => {
 window.dance.onNativeError(message => notice(message));
 document.addEventListener('visibilitychange', () => setLibraryPaused(document.hidden));
 window.addEventListener('focus', () => setLibraryPaused(false));
-setInterval(() => { if (mode === 'local' && !document.hidden && !libraryHidden) run(() => load(true)); }, 5000);
+setInterval(() => { if (mode === 'local' && !document.hidden && !libraryHidden) run(load); }, 5000);
 run(load);
 async function readStartup() { $('startup').checked = await window.dance.startupGet(); }
 $('startup').onchange = async () => {
@@ -389,11 +649,19 @@ window.dance.updates('preference').then(applyUpdatePreference).catch(() => {});
 void checkStartupUpdate();
 $('renameCancel').onclick = () => $('renameDialog').close();
 $('renameDialog').addEventListener('close', () => window.dance.libraryModal(false));
-$('renameForm').onsubmit = async event => {
-  event.preventDefault(); $('renameSave').disabled = true; $('renameError').textContent = '';
-  try { await mutateLibrary(() => window.dance.rename($('renameDialog').dataset.assetId, $('renameValue').value)); $('renameDialog').close(); notice('Renamed.'); }
-  catch (error) { $('renameError').textContent = error.message; }
-  finally { $('renameSave').disabled = false; }
+$('renameForm').onsubmit = event => {
+  event.preventDefault();
+  const dialog = $('renameDialog');
+  const id = dialog.dataset.assetId;
+  const name = $('renameValue').value.trim();
+  if (!name || name.length > 120 || /[\u0000-\u001f]/.test(name)) {
+    $('renameError').textContent = 'Enter a name between 1 and 120 characters.';
+    return;
+  }
+  dialog.close();
+  if (items.find(item => item.id === id)?.name === name) return;
+  selected.delete(id);
+  queueEdit([id], { name: name.normalize('NFC') }, `Renamed to “${name}”.`, () => window.dance.rename(id, name));
 };
 
 const workshopDialog = $('workshopDialog');

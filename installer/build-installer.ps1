@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $projectRoot
-if (-not (Test-Path -LiteralPath 'build-webview2/Dance Deck.exe')) {
+if (-not (Test-Path -LiteralPath 'build-native/Dance Deck.exe')) {
     throw 'Build the application first with npm run build:desktop.'
 }
 
@@ -16,19 +16,8 @@ if (-not (Test-Path -LiteralPath $compilerPath)) {
     $compilerPath = $localCompiler.FullName
 }
 
-$bootstrapper = Join-Path $projectRoot 'installer/MicrosoftEdgeWebview2Setup.exe'
-if (-not (Test-Path -LiteralPath $bootstrapper)) {
-    Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $bootstrapper
-}
-# npm may inherit PowerShell 7's module search paths when invoking Windows PowerShell.
-# Load the security module belonging to the running shell before signature checks.
-Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
-$signature = Get-AuthenticodeSignature -LiteralPath $bootstrapper
-if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation(?:,|$)') {
-    throw 'The WebView2 bootstrapper must have a valid Microsoft signature. Remove it and retry the download.'
-}
 New-Item -ItemType Directory -Force -Path 'releases' | Out-Null
-$manifest = Get-Content -Raw -LiteralPath 'build-webview2/app/package.json' | ConvertFrom-Json
+$manifest = Get-Content -Raw -LiteralPath 'build-native/app/package.json' | ConvertFrom-Json
 $version = $manifest.version
 if ($version -notmatch '^\d+\.\d+\.\d+$') {
     throw 'The desktop build must provide a three-part app version.'

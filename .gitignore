@@ -1,6 +1,7 @@
 # Dependencies and generated application bundles
 node_modules/
 /build-webview2/
+/build-native/
 /dist/
 /dist-release/
 /releases/

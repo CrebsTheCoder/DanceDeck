@@ -10,6 +10,12 @@
   const dance = {};
   const calls = { poster:'media-poster',mediaSource:'media-source',library:'library',startupGet:'startup-get',startupSet:'startup-set',updates:'app-updates',beatArm:'beat-arm',configure:'library-configure',deleteFromLibrary:'library-delete',rename:'library-rename',addFolder:'add-folder',spawn:'spawn',stage:'stage',controlsGet:'controls-get',controlsAction:'controls-action',search:'workshop-search',item:'workshop-item',download:'download-item',workshopUpload:'workshop-upload' };
   for (const [name, channel] of Object.entries(calls)) dance[name] = (...args) => invoke(channel, ...args);
+  dance.importMedia = files => new Promise((resolve, reject) => {
+    const id = ++next;
+    pending.set(id, { resolve, reject });
+    try { chrome.webview.postMessageWithAdditionalObjects({ id, native: 'import-media' }, files); }
+    catch (error) { pending.delete(id); reject(error); }
+  });
   dance.mediaTool = (action, ...args) => invoke('media-tool', action, ...args);
   dance.onMediaToolProgress = callback => on('media-tool-progress', callback);
   dance.beatSettingsGet = () => invoke('beat-settings-get');

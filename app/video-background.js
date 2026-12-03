@@ -7,7 +7,7 @@ const { setTimeout: wait } = require('node:timers/promises');
 
 const ffmpeg = require('ffmpeg-static');
 const { stripeCleanup } = require('./stripe-cleanup');
-const ffprobe = require.resolve('@ffprobe-installer/win32-x64/ffprobe.exe');
+const ffprobe = process.platform === 'win32' ? require.resolve('@ffprobe-installer/win32-x64/ffprobe.exe') : 'ffprobe';
 const localInput = ['-protocol_whitelist', 'file,pipe'];
 
 const mean = [0.485, 0.456, 0.406];
