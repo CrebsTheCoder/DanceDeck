@@ -9,6 +9,7 @@ VIAddVersionKey "FileDescription" "Dance Deck Setup"
 VIAddVersionKey "FileVersion" "${APP_VERSION}"
 VIAddVersionKey "ProductVersion" "${APP_VERSION}"
 OutFile "..\releases\Dance Deck Setup.exe"
+; Keep the install path and uninstall key for in-place upgrades.
 InstallDir "$LOCALAPPDATA\Programs\DanceDeck-WebView2"
 RequestExecutionLevel user
 SetCompressor zlib
@@ -33,6 +34,7 @@ Section "Dance Deck"
   Delete "$INSTDIR\Microsoft.Web.WebView2.Core.dll"
   Delete "$INSTDIR\Microsoft.Web.WebView2.WinForms.dll"
   Delete "$INSTDIR\WebView2Loader.dll"
+  Delete "$INSTDIR\runtimes\win-x64\native\WebView2Loader.dll"
   File /r /x "self-test*" /x "*.log" /x "*.xml" /x "*.pdb" "..\build-native\*"
   CreateShortcut "$DESKTOP\Dance Deck.lnk" "$INSTDIR\Dance Deck.exe"
   CreateDirectory "$SMPROGRAMS\Dance Deck"

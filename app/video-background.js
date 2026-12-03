@@ -170,7 +170,7 @@ function loadEdgeMatte() {
   const { existsSync } = require('node:fs');
   const installed = path.join(__dirname, 'edge-matte.dll');
   const library = require('koffi').load(existsSync(installed)
-    ? installed : path.join(__dirname, '..', 'build-webview2', 'app', 'edge-matte.dll'));
+    ? installed : path.join(__dirname, '..', 'build-native', 'app', 'edge-matte.dll'));
   return library.func('void dance_deck_matte(const uint8_t *source, uint8_t *output, const float *mask, const uint8_t *exclusion, uint8_t *scratch, uint32_t width, uint32_t height, int32_t fill)');
 }
 

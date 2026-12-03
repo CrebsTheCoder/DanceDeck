@@ -25,27 +25,10 @@ npm run build
 
 The release workflow packages the installer and a Windows x64 portable ZIP. Local and CI builds are unsigned. `npm run test:desktop` uses an isolated profile, real mixed-format playback, generated Workshop thumbnails, and native stage controls. The native input test checks an on-screen pixel before the next render tick during repeated hover entry and exit. [Performance checklist and benchmark](PERFORMANCE.md)
 
-## Matched UI benchmark
-
-The reference bundle is the previous working `build-webview2` stage. Publish the legacy benchmark host into that directory to add the test entry point while keeping its existing assets and JavaScript.
+## Profile the desktop UI
 
 ```powershell
-dotnet publish desktop/DanceDeck.Desktop.csproj -c Release -r win-x64 --self-contained true -o build-webview2
-node tools/profile-ui.cjs
+node tools/profile-ui.cjs --with-stage
 ```
 
-The benchmark uses separate profiles and the same 18 media files in both builds. Windows deployment is the current release target. macOS and Linux validation are deferred.
-
-## Desktop UI comparison
-
-The GitHub reference uses WinForms with WebView2. The screenshot supplied for the Avalonia parity work matches the classic HTML/CSS frontend in this checkout. Use a staged WebView2 bundle with that frontend and publish the legacy host as shown above before running the comparison.
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/capture-ui-parity.ps1 -WebViewDirectory build-webview2
-```
-
-The script launches both unpacked apps with isolated profiles, captures the visible Windows frames at the monitor's DPI, and records window bounds. It exercises minimize, restore, resize, and maximize, then captures Library, Workshop, Tools, Settings, and Character Controls. The legacy host records WebView2 computed styles and element bounds through DevTools Protocol.
-
-Avalonia and WebView2 rasterize text, thin strokes, and animated media differently. The library uses a virtualized native scroller, so the header and search stay in view during scrolling. Native file pickers, context menus, and some dialogs also use platform controls. Workshop captures use fixture results, and cannot establish parity for a signed-in Steam download or live GitHub release check. The desktop renderer continues to supply transparent character windows.
-
-The parity run on Windows at 120 DPI captured both builds at 2489 × 1405 maximized, 1220 × 850 restored, and 360 × 690 for Character Controls. Animation frames were live in each capture and could differ between builds. Library rename and delete still use native dialogs, while the WebView2 reference can defer edits and offer Undo. The comparisons covered one monitor scale.
+The profiler uses an isolated settings profile and 18 generated animations to measure the Library, Workshop, minimized window, and desktop playback. Windows is the current release target.

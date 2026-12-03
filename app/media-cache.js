@@ -75,7 +75,7 @@ class MediaCache {
   async key(file, suffix) { const stat = await fs.stat(file); return crypto.createHash('sha256').update(`${file.toLowerCase()}|${stat.size}|${stat.mtimeMs}|v1|${suffix}`).digest('hex'); }
   async run(args, onProgress, totalFrames = 0, signal) {
     if (signal?.aborted) throw new Error('Preview paused.');
-    let exe = require('ffmpeg-static'); if (exe.includes('app.asar')) exe = exe.replace('app.asar', 'app.asar.unpacked');
+    const exe = require('ffmpeg-static');
     return new Promise((resolve, reject) => {
       const child = spawn(exe, ['-hide_banner', '-loglevel', 'info', '-nostdin', '-y', '-threads', '1', '-filter_threads', '1', '-filter_complex_threads', '1', ...args], { windowsHide: true });
       const abort = () => child.kill(); signal?.addEventListener('abort', abort, { once: true });

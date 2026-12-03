@@ -277,7 +277,6 @@ For bugs, [open an issue](https://github.com/CrebsTheCoder/DanceDeck/issues) wit
 - **BEN2** — PramaLLC's [image background removal model](https://huggingface.co/PramaLLC/BEN2), [MIT](assets/licenses/BEN2-LICENSE.txt).
 - **IS-Net Anime** — SkyTNT's [anime segmentation model](https://huggingface.co/skytnt/anime-seg), [Apache 2.0](assets/licenses/IS-Net-Anime-LICENSE.txt).
 - **BiRefNet Lite** — the AI background-removal model; [included license](assets/licenses/BiRefNet-Lite-LICENSE.txt).
-- **realtime-bpm-analyzer** — tempo analysis; [included Apache-2.0 license](assets/bpm/LICENSE.txt).
 - **Tabler Icons** — interface icons; [included license](assets/tabler-icons-LICENSE.txt).
 
 Third-party component notices do not grant a license to character artwork or replace those components' own license terms.

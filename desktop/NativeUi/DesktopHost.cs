@@ -28,7 +28,6 @@ internal sealed partial class DesktopHost(IClassicDesktopStyleApplicationLifetim
     internal static string Root => AppContext.BaseDirectory;
     internal LibraryWindow? Library => windows.Values.OfType<LibraryWindow>().FirstOrDefault();
     internal bool Testing => args.Contains("--self-test");
-    internal bool VisualTesting => args.Contains("--visual-test") || Environment.GetEnvironmentVariable("DANCEDECK_VISUAL_COMPARE") == "1";
     internal bool IsQuitting => quitting;
     internal bool CanHide => !quitting && tray != null && (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS());
     internal int? BackendProcessId => backend is { HasExited: false } ? backend.Id : null;
@@ -46,7 +45,6 @@ internal sealed partial class DesktopHost(IClassicDesktopStyleApplicationLifetim
             start.ArgumentList.Add("--expose-gc");
             start.ArgumentList.Add(Path.Combine(start.WorkingDirectory, "desktop-entry.cjs"));
             foreach (var arg in args) start.ArgumentList.Add(arg);
-            start.Environment["DANCEDECK_NATIVE_UI"] = "1";
             start.Environment["DANCEDECK_DESKTOP_EXE"] = Environment.ProcessPath!;
             backend = new Process { StartInfo = start, EnableRaisingEvents = true };
             backend.OutputDataReceived += (_, e) => { if (e.Data is { } line) Dispatcher.UIThread.Post(() => _ = Handle(line)); };
@@ -189,8 +187,6 @@ internal sealed partial class DesktopHost(IClassicDesktopStyleApplicationLifetim
                     FileSystem.DeleteFile(message.Text("file"), UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin, UICancelOption.ThrowException);
                     break;
                 case "tray": SetTray(message.Value("items")); break;
-                case "beat-active":
-                case "media-tool-active": break;
                 case "exit": quitting = true; lifetime.Shutdown(); break;
                 default: throw new InvalidOperationException("Unknown desktop action.");
             }

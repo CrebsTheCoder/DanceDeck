@@ -14,7 +14,6 @@ internal sealed partial class DesktopHost
 {
     async Task SelfTest()
     {
-        if (args.Contains("--visual-test")) { await VisualTest(); return; }
         string report = Path.Combine(Environment.GetEnvironmentVariable("DANCEDECK_DATA") ?? Root, "self-test.json");
         bool benchmark = args.Contains("--benchmark");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(benchmark ? 180 : 85));
@@ -171,57 +170,5 @@ internal sealed partial class DesktopHost
             File.WriteAllText(report, JsonSerializer.Serialize(new { ok = true, local, workshop, stage = true, minimized = true, restored = true, firstSixThumbnailsMs, allAnimationsMs }));
         } catch (Exception error) { File.WriteAllText(report, JsonSerializer.Serialize(new { ok = false, error = error.ToString() })); }
         finally { await Quit(); }
-    }
-
-    async Task VisualTest()
-    {
-        string data = Environment.GetEnvironmentVariable("DANCEDECK_DATA") ?? Root;
-        string report = Path.Combine(data, "visual-ready.json");
-        string stateFile = Path.Combine(data, "visual-state.txt");
-        void Ready(string state, object detail) => File.WriteAllText(Path.Combine(data, $"visual-{state}-ready.json"), JsonSerializer.Serialize(detail));
-        async Task Next(string state, CancellationToken token)
-        {
-            while (!File.Exists(stateFile) || File.ReadAllText(stateFile).Trim() != state) await Task.Delay(50, token);
-            File.Delete(stateFile);
-        }
-        try {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-            while (Library?.Ready != true) await Task.Delay(50, timeout.Token);
-            var window = Library!;
-            window.Width = 1220; window.Height = 850;
-            ShowLibrary();
-            window.WindowState = WindowState.Maximized;
-            var items = (await Call(window, "library")).Items().Take(2).ToArray();
-            while (window.TestGrid.ActiveCards < 6 || window.TestGrid.AnimatingCards < 6
-                || window.TestGrid.LoadedCards < window.TestGrid.ActiveCards)
-                await Task.Delay(50, timeout.Token);
-            Ready("library", new { cards = window.TestGrid.ActiveCards, animated = window.TestGrid.AnimatingCards });
-            await Next("character", timeout.Token);
-            foreach (var item in items) await Call(window, "spawn", item.Text("id"));
-            if (items.Length > 0) await Call(window, "library-configure", items[0].Text("id"));
-            while (!windows.Values.OfType<CharacterWindow>().Any(character => character.ControlsLoaded))
-                await Task.Delay(50, timeout.Token);
-            Ready("character", new { items = items.Length });
-            await Next("workshop", timeout.Token);
-            var character = windows.Values.OfType<CharacterWindow>().FirstOrDefault();
-            if (character != null) await character.Change("dismiss", null);
-            await window.SetTab("workshop");
-            while (window.TestGrid.ActiveCards < 6 || window.TestGrid.LoadedCards < window.TestGrid.ActiveCards)
-                await Task.Delay(50, timeout.Token);
-            Ready("workshop", new { cards = window.TestGrid.LoadedCards, animated = window.TestGrid.PlayingCards });
-            await Next("tools", timeout.Token);
-            await window.SetTab("tools");
-            await Task.Delay(500);
-            Ready("tools", new { loaded = true });
-            await Next("settings", timeout.Token);
-            await window.SetTab("local");
-            await window.OpenSettingsForVisualTest();
-            Ready("settings", new { opened = true });
-            File.WriteAllText(report, JsonSerializer.Serialize(new { ready = true, items = items.Length }));
-            await exited.Task;
-        } catch (Exception error) {
-            File.WriteAllText(report, JsonSerializer.Serialize(new { ready = false, error = error.ToString() }));
-            if (!IsQuitting) await Quit();
-        }
     }
 }

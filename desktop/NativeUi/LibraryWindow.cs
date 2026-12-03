@@ -51,7 +51,7 @@ internal sealed partial class LibraryWindow : NativeWindow
     readonly HashSet<int> requestedPages = [];
     bool hidden, started, settingOptions, workshopError, libraryBusy;
     int progressPhase;
-    bool CompactCards => Host.Testing && !Host.VisualTesting;
+    bool CompactCards => Host.Testing;
     internal CardGrid TestGrid => cards;
     internal bool Ready => started;
 
@@ -61,7 +61,7 @@ internal sealed partial class LibraryWindow : NativeWindow
         SizeChanged += (_, _) => {
             if (Bounds.Width > 0) root.Width = Math.Min(Math.Max(0, Bounds.Width - 48), 1752);
         };
-        cards = new CardGrid(CreateCard, host.Testing && !host.VisualTesting);
+        cards = new CardGrid(CreateCard, host.Testing);
         cards.NearEnd = () => { if (tab == "workshop") _ = NextWorkshopPage(); };
         var emptyMessage = Label("No matching animations. Drop media here or add a folder.", 16);
         emptyMessage.Foreground = Brush.Parse("#625D56");
@@ -409,7 +409,6 @@ internal sealed partial class LibraryWindow : NativeWindow
         workshopStatus.IsVisible = message.Length != 0;
         workshopLoading.IsVisible = loading;
     }
-    internal Task OpenSettingsForVisualTest() => ToggleSettings();
     void ScheduleMemoryTrim() { memoryTrimTimer.Stop(); memoryTrimTimer.Start(); }
     void UpdateActiveButton(string id, double? fraction)
     {
@@ -762,7 +761,7 @@ internal sealed partial class LibraryWindow : NativeWindow
             try {
                 PreviewImage? preview;
                 if (card.Item.Workshop) {
-                    if ((Host.Testing || Host.VisualTesting) && Uri.TryCreate(card.Item.Preview, UriKind.Absolute, out var fixture) && fixture.IsFile) {
+                    if (Host.Testing && Uri.TryCreate(card.Item.Preview, UriKind.Absolute, out var fixture) && fixture.IsFile) {
                         workshopSlot = await workshopAnimationSlots.WaitAsync(0, token);
                         preview = await PreviewImage.OpenLocal(fixture.LocalPath, token, workshopSlot);
                     }

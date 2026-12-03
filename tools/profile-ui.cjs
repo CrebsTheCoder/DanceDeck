@@ -56,7 +56,6 @@ async function sample(pid, count = 5) {
     maxPrivateMB: Math.round(Math.max(...totals)),
     cpuPercentOfOneCore: Math.round(cpu / elapsed * 1000) / 10,
     sampleSeconds: Math.round(elapsed * 10) / 10,
-    webViewProcesses: last.rows.filter(row => row.name === 'msedgewebview2').length,
     processes: last.rows.map(row => ({
       name: row.name, privateMB: Math.round(row.privateMB), workingMB: Math.round(row.workingMB),
       cpuPercentOfOneCore: Math.round(Math.max(0, row.cpu - (prior.get(row.id) ?? row.cpu)) / elapsed * 1000) / 10,
@@ -93,7 +92,7 @@ async function run(kind, bundle, profileStage = false) {
   const child = spawn(path.join(bundle, 'Dance Deck.exe'), args, {
     windowsHide: true, stdio: 'ignore',
     env: { ...process.env, DANCEDECK_DATA: data, DANCEDECK_TEST_LIBRARY_ONLY: '1', DANCEDECK_WORKSHOP_FIXTURE: workshop,
-      WEBVIEW2_USER_DATA_FOLDER: path.join(data, 'webview') },
+    },
   });
   const exited = new Promise(resolve => child.once('exit', resolve));
   try {
@@ -120,15 +119,12 @@ async function run(kind, bundle, profileStage = false) {
 }
 
 async function main() {
-  const nativeOnly = process.argv.includes('--native-only');
   const profileStage = process.argv.includes('--with-stage');
-  const paths = process.argv.slice(2).filter(argument => argument !== '--native-only' && argument !== '--with-stage');
-  const prior = path.resolve(paths[0] || path.join(root, 'build-webview2'));
-  const current = path.resolve(paths[nativeOnly ? 0 : 1] || path.join(root, 'build-native'));
+  const bundle = process.argv.slice(2).find(argument => !argument.startsWith('--'));
+  const current = path.resolve(bundle || path.join(root, 'build-native'));
   const result = {
     fixture: '18 distinct file paths containing the same 240×180, four-second, 24 FPS GIF; used for library and Workshop',
     method: 'Windows process tree, five snapshots per scenario. Only the optional stage scenario has a desktop character. Beat Sync is off. Per-process working sets include shared pages.',
-    ...(!nativeOnly && { webview2: await run('webview2', prior) }),
     native: await run('native', current, profileStage),
   };
   console.log(JSON.stringify(result, null, 2));

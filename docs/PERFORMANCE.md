@@ -88,9 +88,9 @@ Five samples per tab with the same 18 distinct 240 × 180, four-second, 24 FPS G
 | Library, 18 animations | 469 MB | 250 MB | 79.4% | 25.6% |
 | Workshop, 18 thumbnails | 524 MB | 237 MB | 56.5% | 4.6% |
 
-The Workshop reference played the GIF thumbnails. The native Workshop displays their first frame. The new process tree contained zero WebView2 processes in both tabs. [Reproduce the measurement](DESKTOP.md#matched-ui-benchmark)
+The Workshop reference played the GIF thumbnails. The native Workshop displays their first frame. The new process tree contained zero WebView2 processes in both tabs.
 
-For a breakdown of the current Windows process tree, run `node tools/profile-ui.cjs --native-only --with-stage`. It measures the library, Workshop, the minimized window, and one desktop character with the library minimized. Private memory is committed process memory. Working set counts the pages currently resident for each process, so the figures can differ from Task Manager and exclude dedicated GPU memory.
+For a breakdown of the current Windows process tree, run `node tools/profile-ui.cjs --with-stage`. It measures the library, Workshop, the minimized window, and one desktop character with the library minimized. Private memory is committed process memory. Working set counts the pages currently resident for each process, so the figures can differ from Task Manager and exclude dedicated GPU memory.
 
 ### Sharper preview build
 
@@ -105,7 +105,7 @@ The 18 GIF fixtures produced 240 × 180 library loops in the updated build and 1
 
 In the updated Library sample, Avalonia accounted for 187 MiB and 98.8% of one core, and Node accounted for 57 MiB and 1.3% of one core. The stage sample added about 46 MiB across the native renderer and FFmpeg. Results vary with the source, animation count, display scale, and graphics driver.
 
-The Avalonia host now receives prepared media as file URLs, so Node only needs indexed asset IDs for source lookup. The legacy HTTP bridge is created only for the WebView2 build. Node still coordinates saved preferences, library scanning, stage commands, Steam Workshop, Beat Sync, media tools, and updates. Replacing it would reduce the runtime footprint. The profiling run puts most preview CPU in the Avalonia process, where the preview decoder and renderer run.
+The Avalonia host now receives prepared media as file URLs, so Node only needs indexed asset IDs for source lookup. Node still coordinates saved preferences, library scanning, stage commands, Steam Workshop, Beat Sync, media tools, and updates. Replacing it would reduce the runtime footprint. The profiling run puts most preview CPU in the Avalonia process, where the preview decoder and renderer run.
 
 ## Verification
 

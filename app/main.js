@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, screen, protocol, net, Tray, Menu, desktopCapturer, shell } = require('./desktop-host');
+const { app, BrowserWindow, ipcMain, dialog, screen, Tray, Menu, shell } = require('./desktop-host');
 const { parseWorkshopPage } = require('./workshop');
 const { checkForUpdate } = require('./release-update');
 const { downloadWithSteam, uploadWithSteam } = require('./steam-client');
@@ -14,16 +14,14 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const crypto = require('node:crypto');
-const nativeUI = process.env.DANCEDECK_NATIVE_UI === '1';
 const formats = new Set(['.gif', '.apng', '.webp', '.png', '.mp4', '.webm', '.m4v']);
 const assets = new Map(), dancers = new Map();
-protocol.setAssetResolver(id => assets.get(id));
 const assetInfo = new Map(), hashJobs = new Map(), deleteJobs = new Map();
-let indexDirty = false, libraryModal = false;
+let indexDirty = false;
 const workshopMetadata = new Map();
 const downloading = new Map(), workshopRequests = new Map();
 let main, settings, settingsPath, mediaCache, nativeRenderer;
-function protectNativeUI() { nativeRenderer?.protect([libraryModal && !nativeUI ? main : null, controlWindow]); }
+function protectNativeUI() { nativeRenderer?.protect([controlWindow]); }
 let controlWindow, controlTarget, controlAssetId, tray, quitting = false;
 let saveQueue = Promise.resolve();
 let restoringStage = false;
@@ -33,7 +31,6 @@ function saveStage(failedRecords = []) {
   settings.animationClock = { fps: animationSync.fps };
   return save();
 }
-let captureDeadline = 0;
 let beatState = { enabled: false, bpm: 0, drive: 1, epoch: Date.now() };
 ipcMain.handle('beat-settings-get', event => main && event.sender === main.webContents ? BeatMotion.settings(settings.beatMotion) : null);
 ipcMain.handle('beat-settings-set', async (event, value) => {
@@ -49,29 +46,19 @@ ipcMain.handle('beat-arm', event => { if (main && event.sender === main.webConte
 ipcMain.on('beat-update', (event, value) => {
   if (!main || event.sender !== main.webContents || !value || typeof value.enabled !== 'boolean') return;
   beatState = { enabled: value.enabled, bpm: Number.isFinite(value.bpm) && value.bpm >= 65 && value.bpm <= 180 ? value.bpm : 0, epoch: Number.isFinite(value.epoch) ? value.epoch : Date.now(), drive: Number.isFinite(value.drive) ? Math.max(.9, Math.min(2, value.drive)) : 1, rhythmActive: !!value.rhythmActive, learningBaseline: !!value.learningBaseline, updatedAt: Date.now(), ...BeatMotion.settings(value), ...BeatMotion.selection(value) };
-  main.webContents.setBackgroundThrottling(!beatState.enabled);
   for (const w of dancers.values()) w.webContents.send('beat-state', beatState);
   main.webContents.send('beat-state', beatState);
 });
 const appIcon = path.join(__dirname, 'assets', 'icon.ico');
 const animationSync = new AnimationSync();
 const workshop = process.platform === 'win32' ? 'C:\\Program Files (x86)\\Steam\\steamapps\\workshop\\content\\3474900' : null;
-// Isolate Chromium's disposable caches from older/running app versions and
-// elevated profiles, while keeping preferences in the existing userData path.
-const sessionCache = path.join(app.getPath('temp'), 'DanceDeck-cache', String(process.pid));
 const mediaTools = new MediaTools(
   path.join(process.env.DANCEDECK_DATA || process.env.LOCALAPPDATA || app.getPath('userData'), 'DanceDeck', 'media-tools'),
-  active => app.setMediaToolActive(active),
 );
 const toolFiles = new Map();
 let toolPickerOpen = false;
-require('node:fs').mkdirSync(sessionCache, { recursive: true });
-app.setPath('sessionData', sessionCache);
-app.commandLine.appendSwitch('disk-cache-dir', path.join(sessionCache, 'Cache'));
-app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
-if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', (_, argv) => { if (!argv.includes('--startup') && main && !main.isDestroyed()) { main.show(); main.restore(); main.focus(); } });
-function startupOptions() { return { name: 'Dance Deck', path: process.env.DANCEDECK_DESKTOP_EXE || process.execPath, args: app.isPackaged ? ['--startup'] : [`"${app.getAppPath()}"`, '--startup'] }; }
+function startupOptions() { return { name: 'Dance Deck', path: process.env.DANCEDECK_DESKTOP_EXE || process.execPath, args: ['--startup'] }; }
 function startupState() { return readStartup(startupOptions()); }
 let startupUpdateChecked = false, releaseCheck;
 ipcMain.handle('app-updates', async (event, action, value) => {
@@ -93,7 +80,7 @@ ipcMain.handle('app-updates', async (event, action, value) => {
         if (error.code !== 'ENOENT') throw error;
         return fs.readFile(path.join(__dirname, '..', 'package.json'), 'utf8');
       });
-    return checkForUpdate(JSON.parse(manifest).version, net.fetch);
+    return checkForUpdate(JSON.parse(manifest).version, fetch);
   })().finally(() => { releaseCheck = null; });
   const result = await releaseCheck;
   return action === 'startup' && settings.hideUpdatePrompt ? null : result;
@@ -106,7 +93,6 @@ ipcMain.handle('startup-set', async (_, enabled) => {
   if (actual !== enabled) throw new Error('Windows did not apply the startup change. Please try again.');
   return actual;
 });
-protocol.registerSchemesAsPrivileged([{ scheme: 'dance-asset', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
 async function save() {
   const json = JSON.stringify(settings, null, 2);
   saveQueue = saveQueue.catch(() => {}).then(async () => {
@@ -165,7 +151,7 @@ async function indexFile(file) {
     }
   }
   const itemId = file.match(/[\\/]3474900[\\/](\d+)[\\/]/)?.[1];
-  return { id, name: displayName(id), format: path.extname(file).slice(1).toUpperCase(), url: `dance-asset://media/${id}`, fps: preferences(id).fps, itemId, subscribers: workshopMetadata.get(itemId)?.subscribers ?? null, source: itemId ? 'STEAM WORKSHOP' : 'YOUR FILES' };
+  return { id, name: displayName(id), format: path.extname(file).slice(1).toUpperCase(), url: pathToFileURL(file).href, fps: preferences(id).fps, itemId, subscribers: workshopMetadata.get(itemId)?.subscribers ?? null, source: itemId ? 'STEAM WORKSHOP' : 'YOUR FILES' };
 }
 async function scan(folder, depth = 0) {
   if (depth > 5) return [];
@@ -203,7 +189,7 @@ function controlState() {
   return { snapAlignment: settings.snapAlignment !== false, alignmentTargets, name: displayName(controlAssetId), format: path.extname(file).slice(1).toUpperCase(), size: live?.targetSize ?? pref.size, originalSize: live?.originalSize || 260, fps: animationSync.has(live) ? animationSync.fps : live?.fps ?? pref.fps, opacity: live?.characterOpacity ?? pref.opacity, locked: !!live?.locked, synced: animationSync.has(live), flipX: live ? !!live.flipX : pref.flipX, flipY: live ? !!live.flipY : pref.flipY, active: !!live };
 }
 async function getJSON(url, options) {
-  const response = await net.fetch(url, { ...options, signal: AbortSignal.timeout(15000) });
+  const response = await fetch(url, { ...options, signal: AbortSignal.timeout(15000) });
   if (!response.ok) throw new Error(`Steam returned ${response.status}. Try again shortly.`);
   return response.json();
 }
@@ -217,13 +203,11 @@ async function details(ids) {
   });
 }
 app.whenReady().then(async () => {
-  app.setAppUserModelId('com.dancedeck.desktop');
   settingsPath = path.join(app.getPath('userData'), 'settings.json');
   mediaCache = new MediaCache(path.join(app.getPath('userData'), 'media-cache-v1'));
-  let nativeFfmpeg = require('ffmpeg-static');
-  if (nativeFfmpeg.includes('app.asar')) nativeFfmpeg = nativeFfmpeg.replace('app.asar', 'app.asar.unpacked');
+  const nativeFfmpeg = require('ffmpeg-static');
   nativeRenderer = new NativeRenderer({
-    executable: app.isPackaged ? path.join(process.resourcesPath, 'native', 'DanceDeck.Renderer.exe') : path.join(__dirname, 'native', 'publish', 'DanceDeck.Renderer.exe'),
+    executable: path.join(process.resourcesPath, 'native', 'DanceDeck.Renderer.exe'),
     ffmpeg: nativeFfmpeg,
     toPixels: bounds => screen.dipToScreenRect(null, bounds),
     toDips: bounds => screen.screenToDipRect(null, { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height })
@@ -246,32 +230,15 @@ app.whenReady().then(async () => {
     settings.originalTimingMigration = true; await save();
   }
   if (workshop && process.env.DANCEDECK_TEST_LIBRARY_ONLY !== '1' && !settings.folders.includes(workshop)) settings.folders.push(workshop);
-  protocol.handle('dance-asset', async request => {
-    const id = new URL(request.url).pathname.slice(1), file = assets.get(id);
-    if (!file) return new Response('Not found', { status: 404 });
-    const response = await net.fetch(pathToFileURL(file).href, { headers: request.headers.has('range') ? { Range: request.headers.get('range') } : {} });
-    const headers = new Headers(response.headers);
-    headers.set('Access-Control-Allow-Origin', '*');
-    const mediaType = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.webp': 'image/webp' }[path.extname(file).toLowerCase()];
-    if (mediaType) headers.set('Content-Type', mediaType);
-    return new Response(response.body, { status: response.status, headers });
-  });
   main = new BrowserWindow({ show: !process.argv.includes('--startup'), icon: appIcon, width: 1220, height: 850, minWidth: 820, minHeight: 600, backgroundColor: '#f5f0e6', autoHideMenuBar: true });
   main.on('close', event => { if (!quitting) { event.preventDefault(); main.hide(); if (controlWindow && !controlWindow.isDestroyed()) controlWindow.close(); } });
   const libraryVisibility = () => {
-const paused = !main.isVisible() || main.isMinimized();
+    const paused = !main.isVisible() || main.isMinimized();
     if (paused) mediaCache.cancelPreviews();
     main.webContents.send('library-hidden', paused);
   };
   for (const event of ['hide', 'show', 'minimize', 'restore']) main.on(event, libraryVisibility);
   main.webContents.on('dom-ready', libraryVisibility);
-  main.webContents.session.setDisplayMediaRequestHandler(async (request, callback) => {
-    const frame = main.webContents.mainFrame;
-    if (Date.now() > captureDeadline || !request.audioRequested || request.frame?.routingId !== frame.routingId || request.frame?.processId !== frame.processId) { callback({}); return; }
-    captureDeadline = 0;
-    try { const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } }); callback(sources.length ? { video: sources[0], audio: 'loopback' } : {}); }
-    catch { callback({}); }
-  });
   tray = new Tray(appIcon); tray.setToolTip('Dance Deck');
   const show = () => { main.show(); main.restore(); main.focus(); changed(); };
   tray.on('click', show);
@@ -282,9 +249,7 @@ const paused = !main.isVisible() || main.isMinimized();
     { type: 'separator' },
     { label: 'Exit Dance Deck', click: () => { quitting = true; app.quit(); } }
   ]));
-  main.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  main.webContents.on('will-navigate', event => event.preventDefault());
-  const libraryLoaded = main.loadFile(path.join(__dirname, 'index.html'));
+  const libraryLoaded = main.load();
   // Native dancers can restore while the hidden library initializes.
   libraryLoaded.catch(error => console.error('Library startup failed:', error.message));
   if (process.argv.includes('--startup')) {
@@ -303,16 +268,12 @@ const paused = !main.isVisible() || main.isMinimized();
   }
   await libraryLoaded;
 });
-function mediaURL(file) {
-  if (nativeUI) return pathToFileURL(file).href;
-  const id = digest(file.toLowerCase()); assets.set(id, file); return `dance-asset://media/${id}`;
-}
 async function mediaSource(id, preview = false, edge) {
   if (!assets.has(id) || removed(id)) throw new Error('Animation unavailable.');
   const file = assets.get(id);
-  const media = preview ? await mediaCache.preview(file, preferences(id).fps, nativeUI && edge === 256 ? edge : 176)
+  const media = preview ? await mediaCache.preview(file, preferences(id).fps, edge === 256 ? edge : 176)
     : await mediaCache.playback(file, Number.isFinite(edge) ? edge : 4096);
-  return { ...media, file: undefined, url: mediaURL(media.file) };
+  return { ...media, file: undefined, url: pathToFileURL(media.file).href };
 }
 ipcMain.handle('media-source', (_, id, preview, edge) => mediaSource(id, !!preview, edge));
 ipcMain.handle('media-tool', async (event, action, value) => {
@@ -359,7 +320,7 @@ ipcMain.handle('media-tool', async (event, action, value) => {
 });
 ipcMain.handle('media-poster', async (_, id) => {
   if (!assets.has(id) || removed(id)) return null;
-  return mediaURL(await mediaCache.poster(assets.get(id)));
+  return pathToFileURL(await mediaCache.poster(assets.get(id))).href;
 });
 ipcMain.handle('library', library);
 ipcMain.handle('add-folder', async () => {
@@ -415,7 +376,6 @@ function lockDancer(w, locked) {
 const layerTimer = setInterval(() => {
   if (!app.isReady()) return;
   for (const w of dancers.values()) if (!w.isDestroyed() && w.isVisible()) { w.setAlwaysOnTop(true, 'screen-saver'); w.moveTop(); }
-  if (libraryModal && !nativeUI && main && !main.isDestroyed() && main.isVisible()) main.moveTop();
   if (controlWindow && !controlWindow.isDestroyed() && controlWindow.isVisible()) { controlWindow.setAlwaysOnTop(true, 'screen-saver'); controlWindow.moveTop(); }
 }, 1000);
 layerTimer.unref();
@@ -428,8 +388,7 @@ async function openControls(id, w) {
   controlWindow = panel;
   panel.setAlwaysOnTop(true, 'screen-saver');
   panel.on('closed', () => { if (controlWindow === panel) { controlWindow = null; controlTarget = null; protectNativeUI(); } });
-  panel.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  await panel.loadFile(path.join(__dirname, 'controls.html'));
+  await panel.load();
   if (!panel.isDestroyed()) { panel.show(); panel.focus(); protectNativeUI(); }
 }
 ipcMain.handle('library-configure', (_, id) => {
@@ -483,12 +442,7 @@ ipcMain.handle('library-rename', async (_, id, name) => {
 });
 ipcMain.on('library-modal', (event, active) => {
   if (!main || event.sender !== main.webContents) return;
-  libraryModal = !!active;
-  if (libraryModal && controlWindow && !controlWindow.isDestroyed()) controlWindow.close();
-  if (!nativeUI) {
-    main.setAlwaysOnTop(libraryModal, libraryModal ? 'screen-saver' : 'normal');
-    if (libraryModal) main.moveTop();
-  }
+  if (active && controlWindow && !controlWindow.isDestroyed()) controlWindow.close();
   protectNativeUI();
 });
 ipcMain.handle('controls-get', event => BrowserWindow.fromWebContents(event.sender) === controlWindow ? controlState() : null);
@@ -535,13 +489,13 @@ function workshopOptions(options = {}) {
 }
 async function fetchWorkshop(options) {
   const { query, page, sort } = options;
-  if ((process.argv.includes('--self-test') || process.env.DANCEDECK_VISUAL_COMPARE === '1') && process.env.DANCEDECK_WORKSHOP_FIXTURE) {
+  if (process.argv.includes('--self-test') && process.env.DANCEDECK_WORKSHOP_FIXTURE) {
     const items = JSON.parse(await fs.readFile(process.env.DANCEDECK_WORKSHOP_FIXTURE, 'utf8'));
     return { items: items.slice((page - 1) * 30, page * 30), page, total: items.length, hasMore: page * 30 < items.length };
   }
   const url = new URL('https://steamcommunity.com/workshop/browse/');
   url.search = new URLSearchParams({ appid: '3474900', searchtext: query, browsesort: sort === 'popular' ? 'trend' : 'mostrecent', section: 'readytouse', days: '-1', p: String(page), numperpage: '30', l: 'english' });
-  const response = await net.fetch(url.href, { signal: AbortSignal.timeout(15000) });
+  const response = await fetch(url.href, { signal: AbortSignal.timeout(15000) });
   if (!response.ok) throw new Error('Steam Workshop is unavailable. Try opening it in Steam.');
   const html = await response.text();
   const { ids, total } = parseWorkshopPage(html);
@@ -615,7 +569,7 @@ ipcMain.handle('workshop-upload', async (event, action, input) => {
       throw new Error('Choose at least one field or file to update.');
     }
     let folder, preview;
-    if (content || previewSource) staging = await fs.mkdtemp(path.join(sessionCache, 'workshop-'));
+    if (content || previewSource) staging = await fs.mkdtemp(path.join(app.getPath('temp'), 'dance-deck-workshop-'));
     if (content) {
       folder = path.join(staging, 'content');
       await fs.mkdir(folder);
