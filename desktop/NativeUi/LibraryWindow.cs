@@ -12,6 +12,7 @@ namespace DanceDeck.NativeUi;
 
 internal sealed partial class LibraryWindow : NativeWindow
 {
+    const int PreviewConcurrency = 3, PosterConcurrency = 4;
     readonly CardGrid cards;
     readonly DockPanel root = new() { Margin = new Thickness(24, 24, 24, 0), MaxWidth = 1752, HorizontalAlignment = HorizontalAlignment.Center };
     readonly ContentControl content = new();
@@ -21,16 +22,18 @@ internal sealed partial class LibraryWindow : NativeWindow
     readonly Grid emptyLibrary;
     readonly TextBox itemId = new() { Watermark = "Workshop item ID", Width = 155 };
     readonly TextBlock workshopStatus = Label(""), noticeText = Label("", 13), stage = Label("0", strong: true);
+    readonly StackPanel downloadNotices = new() { Spacing = 8, IsVisible = false };
     readonly ProgressBar workshopLoading = new() { Minimum = 0, Maximum = 1, IsIndeterminate = true, Width = 120, Height = 8, IsVisible = false };
     readonly ComboBox sort = new() { ItemsSource = new[] { "Newest", "Popular · all time" }, SelectedIndex = 0 };
     readonly StackPanel workshopActions = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
     readonly StackPanel libraryActions = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
     readonly CheckBox startup = new(), beat = new(), hideUpdatePrompt = new() { Content = "Turn off startup update prompts" };
+    readonly TextBlock beatStatus = Label("Match movement to system audio", 10);
     readonly ComboBox curve = new() { ItemsSource = new[] { "Auto - follows the music", "Hero - smooth rise & fall", "Bullet - burst & slow motion", "Jump Cut - hit & hold" } };
     readonly Slider intensity = new() { Minimum = 0, Maximum = 100, TickFrequency = 1, IsSnapToTickEnabled = true };
     readonly Slider offset = new() { Minimum = -250, Maximum = 250, TickFrequency = 10, IsSnapToTickEnabled = true };
-    readonly SemaphoreSlim previewSlots = new(3);
-    readonly SemaphoreSlim posterSlots = new(4);
+    readonly SemaphoreSlim previewSlots = new(PreviewConcurrency);
+    readonly SemaphoreSlim posterSlots = new(PosterConcurrency);
     readonly SemaphoreSlim workshopAnimationSlots = new(8);
     readonly DispatcherTimer searchDelay = new() { Interval = TimeSpan.FromMilliseconds(400) };
     readonly DispatcherTimer reloadTimer = new() { Interval = TimeSpan.FromSeconds(5) };
@@ -38,7 +41,7 @@ internal sealed partial class LibraryWindow : NativeWindow
     readonly DispatcherTimer progressTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
     readonly DispatcherTimer noticeTimer = new() { Interval = TimeSpan.FromSeconds(7) };
     readonly HashSet<string> selected = [], busyItems = [];
-    readonly Dictionary<string, TextBlock> activeProgress = [];
+    readonly Dictionary<string, (StackPanel Row, TextBlock Detail)> downloadProgress = [];
     readonly Dictionary<string, (Button Button, bool Workshop, double? Fraction)> activeButtons = [];
     readonly Dictionary<string, Button> tabs = [];
     IReadOnlyList<CardItem> local = [];
@@ -50,9 +53,11 @@ internal sealed partial class LibraryWindow : NativeWindow
     int feed, loadingPage;
     readonly HashSet<int> requestedPages = [];
     bool hidden, started, settingOptions, workshopError, libraryBusy;
+    bool downloadNoticesDismissed;
     int progressPhase;
-    bool CompactCards => Host.Testing && !Host.VisualTesting;
+    bool CompactCards => Host.Testing;
     internal CardGrid TestGrid => cards;
+    internal string? BeatStatus => beatStatus.Text;
     internal bool Ready => started;
 
     public LibraryWindow(DesktopHost host, int id, JsonElement options) : base(host, id, options, true)
@@ -61,7 +66,7 @@ internal sealed partial class LibraryWindow : NativeWindow
         SizeChanged += (_, _) => {
             if (Bounds.Width > 0) root.Width = Math.Min(Math.Max(0, Bounds.Width - 48), 1752);
         };
-        cards = new CardGrid(CreateCard, host.Testing && !host.VisualTesting);
+        cards = new CardGrid(CreateCard, host.Testing);
         cards.NearEnd = () => { if (tab == "workshop") _ = NextWorkshopPage(); };
         var emptyMessage = Label("No matching animations. Drop media here or add a folder.", 16);
         emptyMessage.Foreground = Brush.Parse("#625D56");
@@ -154,9 +159,10 @@ internal sealed partial class LibraryWindow : NativeWindow
         content.Content = librarySurface; root.Children.Add(content);
         var dismissNotice = MenuAction(DeckDesign.CloseIcon(9), "Dismiss notification", () => { DismissNotice(); return Task.CompletedTask; });
         Avalonia.Automation.AutomationProperties.SetLiveSetting(noticeText, Avalonia.Automation.AutomationLiveSetting.Polite);
+        noticeText.IsVisible = false;
         var noticeRow = new Grid {
             ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12,
-            Children = { noticeText, dismissNotice },
+            Children = { new StackPanel { Spacing = 8, Children = { noticeText, downloadNotices } }, dismissNotice },
         };
         Grid.SetColumn(dismissNotice, 1);
         notice = new Border {
@@ -165,9 +171,9 @@ internal sealed partial class LibraryWindow : NativeWindow
             BoxShadow = DeckDesign.FieldShadow, CornerRadius = new CornerRadius(8),
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
         };
-        noticeTimer.Tick += (_, _) => DismissNotice();
+        noticeTimer.Tick += (_, _) => ClearStatus();
         notice.PointerEntered += (_, _) => noticeTimer.Stop();
-        notice.PointerExited += (_, _) => noticeTimer.Start();
+        notice.PointerExited += (_, _) => { if (noticeText.IsVisible) noticeTimer.Start(); };
         Content = new Grid { Children = { root, selectionBar, notice, settingsPopup, updateOverlay } };
 
         search.TextChanged += (_, _) => {
@@ -181,6 +187,11 @@ internal sealed partial class LibraryWindow : NativeWindow
         memoryTrimTimer.Tick += async (_, _) => {
             memoryTrimTimer.Stop();
             if (!hidden) return;
+            if (previewSlots.CurrentCount < PreviewConcurrency || posterSlots.CurrentCount < PosterConcurrency) {
+                memoryTrimTimer.Start();
+                return;
+            }
+            SkiaSharp.SKGraphics.PurgeResourceCache();
             await Task.Run(() => GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true));
             if (!hidden) return;
             Host.TrimBackendMemory();
@@ -221,7 +232,7 @@ internal sealed partial class LibraryWindow : NativeWindow
         description.Foreground = Brush.Parse("#625D56");
         var panel = new StackPanel { Spacing = 14 };
         panel.Children.Add(SettingsSection(SwitchRow("Run on startup", "Start quietly in the tray", startup), 14));
-        panel.Children.Add(SettingsSection(SwitchRow("Beat Sync", "Match movement to system audio", beat), 14));
+        panel.Children.Add(SettingsSection(SwitchRow("Beat Sync", beatStatus, beat), 14));
         var beatPanel = new StackPanel { Spacing = 10, Children = {
             Label("SPEED CURVE", 10, true), curve, description, SliderRow("INTENSITY", intensity, "%"),
             SliderRow("TIMING", offset, " ms"), Label("If hits feel late, move right. If early, move left.", 10),
@@ -292,12 +303,13 @@ internal sealed partial class LibraryWindow : NativeWindow
         Child = child, BorderBrush = Ink, BorderThickness = new Thickness(0, 0, 0, 2), Padding = new Thickness(0, 0, 0, padding),
     };
 
-    static Control SwitchRow(string title, string hint, CheckBox toggle)
+    static Control SwitchRow(string title, string hint, CheckBox toggle) => SwitchRow(title, Label(hint, 10), toggle);
+
+    static Control SwitchRow(string title, TextBlock detail, CheckBox toggle)
     {
         toggle.Template = DeckDesign.SwitchTemplate;
         toggle.Cursor = new Cursor(StandardCursorType.Hand);
         Avalonia.Automation.AutomationProperties.SetName(toggle, title);
-        var detail = Label(hint, 10);
         detail.Foreground = Brush.Parse("#625D56");
         var copy = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 4, Children = { Label(title, 12, true), detail } };
         copy.PointerPressed += (_, e) => { if (toggle.IsEnabled && e.GetCurrentPoint(copy).Properties.IsLeftButtonPressed) toggle.IsChecked = toggle.IsChecked != true; };
@@ -367,14 +379,18 @@ internal sealed partial class LibraryWindow : NativeWindow
                 else if (started && !Host.Testing) _ = CheckUpdates(true);
                 break;
             case "dancers-changed": stage.Text = value.Items().Count().ToString(); break;
+            case "beat-state":
+                double bpm = value.Number("bpm");
+                beatStatus.Text = !value.Flag("enabled") ? "Match movement to system audio"
+                    : bpm > 0 ? $"{bpm:0} BPM" : "Listening for rhythm…";
+                break;
             case "native-error": Status(value.GetString() ?? "Playback failed."); break;
             case "prepare-progress":
-                if (activeProgress.TryGetValue(value.Text("id"), out var prepare)) prepare.Text = $"Preparing {value.Number("progress"):P0}";
                 UpdateActiveButton(value.Text("id"), value.Number("progress"));
                 break;
             case "download-progress": {
                 string itemId = value.Text("id"), message = value.Text("message");
-                if (activeProgress.TryGetValue(itemId, out var download)) download.Text = message;
+                if (downloadProgress.TryGetValue(itemId, out var download)) download.Detail.Text = message;
                 var match = System.Text.RegularExpressions.Regex.Match(message, @"(\d+(?:\.\d+)?)%");
                 UpdateActiveButton(itemId, match.Success && double.TryParse(match.Groups[1].Value, out var percent) ? percent / 100 : null);
                 break;
@@ -390,17 +406,47 @@ internal sealed partial class LibraryWindow : NativeWindow
 
     internal void Status(string message)
     {
-        if (message.Length == 0) { DismissNotice(); return; }
+        if (message.Length == 0) { ClearStatus(); return; }
         noticeText.Text = message;
-        notice.IsVisible = true;
+        noticeText.IsVisible = true;
+        UpdateNoticeVisibility();
         noticeTimer.Stop();
         if (!notice.IsPointerOver) noticeTimer.Start();
     }
 
     void DismissNotice()
     {
+        downloadNoticesDismissed = true;
+        ClearStatus();
+    }
+
+    void ClearStatus()
+    {
         noticeTimer.Stop();
-        notice.IsVisible = false;
+        noticeText.IsVisible = false;
+        UpdateNoticeVisibility();
+    }
+
+    internal void BeginDownloadNotice(string id, string name)
+    {
+        var detail = Label("Connecting to your Steam client…", 13);
+        var row = new StackPanel { Spacing = 3, Children = { Label(name, 13, true), detail } };
+        downloadProgress.Add(id, (row, detail));
+        downloadNotices.Children.Add(row);
+        downloadNoticesDismissed = false;
+        UpdateNoticeVisibility();
+    }
+
+    internal void EndDownloadNotice(string id)
+    {
+        if (downloadProgress.Remove(id, out var entry)) downloadNotices.Children.Remove(entry.Row);
+        UpdateNoticeVisibility();
+    }
+
+    void UpdateNoticeVisibility()
+    {
+        downloadNotices.IsVisible = !downloadNoticesDismissed && downloadProgress.Count > 0;
+        notice.IsVisible = noticeText.IsVisible || downloadNotices.IsVisible;
     }
 
     void SetWorkshopStatus(string message, bool loading = false)
@@ -409,7 +455,6 @@ internal sealed partial class LibraryWindow : NativeWindow
         workshopStatus.IsVisible = message.Length != 0;
         workshopLoading.IsVisible = loading;
     }
-    internal Task OpenSettingsForVisualTest() => ToggleSettings();
     void ScheduleMemoryTrim() { memoryTrimTimer.Stop(); memoryTrimTimer.Start(); }
     void UpdateActiveButton(string id, double? fraction)
     {
@@ -471,7 +516,7 @@ internal sealed partial class LibraryWindow : NativeWindow
         toolbar.IsVisible = value != "tools";
         workshopActions.IsVisible = value == "workshop";
         PaintSelection();
-        DismissNotice();
+        ClearStatus();
         SetWorkshopStatus("");
         if (value == "tools") { content.Content = BuildTools(); return; }
         content.Content = librarySurface;
@@ -593,9 +638,12 @@ internal sealed partial class LibraryWindow : NativeWindow
         });
     }
 
-    async Task Download(string id)
+    async Task Download(CardItem item)
     {
-        var result = await Call("download-item", id);
+        BeginDownloadNotice(item.Id, item.Name);
+        JsonElement result;
+        try { result = await Call("download-item", item.Id); }
+        finally { EndDownloadNotice(item.Id); }
         Status($"Downloaded {result.Int("count")} animations.");
         await ReloadLibrary();
     }
@@ -629,7 +677,6 @@ internal sealed partial class LibraryWindow : NativeWindow
         var heading = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 8 };
         var identity = new StackPanel { Spacing = 5, Children = { name, metadata } };
         Grid.SetColumn(identity, 0); heading.Children.Add(identity);
-        var progress = Label(""); progress.IsVisible = false;
         var stats = Label(item.Stats, 10);
         stats.FontFamily = new FontFamily("Consolas, monospace");
         stats.Foreground = Brush.Parse("#625D56");
@@ -639,22 +686,18 @@ internal sealed partial class LibraryWindow : NativeWindow
             if (!busyItems.Add(item.Id)) return;
             var button = progressButton;
             if (button == null) return;
-            activeProgress[item.Id] = progress;
             activeButtons[item.Id] = (button, item.Workshop, null);
             button.Classes.Add("busy");
             PaintButtonProgress(button, item.Workshop, null);
             button.IsEnabled = false;
-            progress.Text = item.Workshop ? "Connecting to your Steam…" : "Preparing your animation…";
-            progress.IsVisible = item.Workshop;
             progressTimer.Start();
-            try { if (item.Workshop) await Download(item.Id); else await Call("spawn", item.Id); }
+            try { if (item.Workshop) await Download(item); else await Call("spawn", item.Id); }
             finally {
-                activeProgress.Remove(item.Id); activeButtons.Remove(item.Id); busyItems.Remove(item.Id);
+                activeButtons.Remove(item.Id); busyItems.Remove(item.Id);
                 button.Classes.Remove("busy");
                 button.IsEnabled = OperatingSystem.IsWindows();
                 button.Content = item.Workshop ? "DOWNLOAD" : "ADD TO DESKTOP";
                 button.Background = Green;
-                progress.IsVisible = false;
                 if (activeButtons.Count == 0) progressTimer.Stop();
             }
         }), Green);
@@ -704,7 +747,7 @@ internal sealed partial class LibraryWindow : NativeWindow
             border.ContextMenu = new ContextMenu { Items = { view } };
         }
         var body = new StackPanel { Margin = new Thickness(CompactCards ? 8 : 14, CompactCards ? 4 : 14),
-            Children = { heading, stats, primary, progress } };
+            Children = { heading, stats, primary } };
         stats.Margin = new Thickness(0, 8, 0, 0);
         primary.Margin = new Thickness(0, CompactCards ? 2 : 12, 0, 0);
         var dock = new DockPanel { Children = { preview, body } };
@@ -748,7 +791,7 @@ internal sealed partial class LibraryWindow : NativeWindow
     static void StylePreview(CardVisual card, PreviewImage preview)
     {
         if (card.Styled || preview.Colors() is not { } tone) return;
-        card.Frame.Background = DeckDesign.Checker(tone.Dark, tone.Light, 24);
+        card.Frame.Background = DeckDesign.Checker(tone.Light, tone.Dark, 24);
         if (tone.Scale > 1) card.Image.RenderTransform = new ScaleTransform(tone.Scale, tone.Scale);
         card.Styled = true;
     }
@@ -762,7 +805,7 @@ internal sealed partial class LibraryWindow : NativeWindow
             try {
                 PreviewImage? preview;
                 if (card.Item.Workshop) {
-                    if ((Host.Testing || Host.VisualTesting) && Uri.TryCreate(card.Item.Preview, UriKind.Absolute, out var fixture) && fixture.IsFile) {
+                    if (Host.Testing && Uri.TryCreate(card.Item.Preview, UriKind.Absolute, out var fixture) && fixture.IsFile) {
                         workshopSlot = await workshopAnimationSlots.WaitAsync(0, token);
                         preview = await PreviewImage.OpenLocal(fixture.LocalPath, token, workshopSlot);
                     }

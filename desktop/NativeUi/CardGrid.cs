@@ -139,6 +139,7 @@ internal sealed class CardVisual(CardItem item, Control control, Border frame, I
     }
     public void Dispose() {
         Stop.Cancel(); Stop.Dispose(); Image.Source = null; Preview?.Dispose();
+        Preview = null;
         ReleaseAnimationSlot?.Invoke(); ReleaseAnimationSlot = null;
     }
 }

@@ -53,7 +53,9 @@ for ($sample = 0; $sample -lt $Samples; $sample++) {
             $role = switch ($entry.Name) {
                 'Dance Deck.exe' { 'Desktop host' }
                 'DanceDeck.Renderer.exe' { 'Native renderer' }
-                'node.exe' { 'Node backend' }
+                'dance-deck-backend.exe' { 'Rust backend' }
+                'dance-deck-media.exe' { 'Rust media worker' }
+                'node.exe' { 'Unexpected Node process' }
                 'ffmpeg.exe' { 'Animation decoder' }
                 'msedgewebview2.exe' {
                     if ($entry.CommandLine -match '--type=([^ ]+)') { 'WebView2 ' + $Matches[1] } else { 'WebView2 browser' }

@@ -1,0 +1,25 @@
+[package]
+name = "dance-deck-matte"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "edge_matte"
+path = "../edge-matte.rs"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "dance-deck-media"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wait-timeout = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+half = "2"
+libloading = "0.9"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["api-31", "half", "load-dynamic", "webgpu"] }

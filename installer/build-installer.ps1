@@ -17,7 +17,7 @@ if (-not (Test-Path -LiteralPath $compilerPath)) {
 }
 
 New-Item -ItemType Directory -Force -Path 'releases' | Out-Null
-$manifest = Get-Content -Raw -LiteralPath 'build-native/app/package.json' | ConvertFrom-Json
+$manifest = Get-Content -Raw -LiteralPath 'build-native/app/version.json' | ConvertFrom-Json
 $version = $manifest.version
 if ($version -notmatch '^\d+\.\d+\.\d+$') {
     throw 'The desktop build must provide a three-part app version.'

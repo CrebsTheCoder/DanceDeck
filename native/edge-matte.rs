@@ -1,4 +1,6 @@
-use std::slice;
+#[cfg(windows)]
+#[path = "onnx.rs"]
+pub mod onnx;
 
 const DIRECTIONS: [(isize, isize); 8] = [
     (-1, 0),
@@ -124,39 +126,18 @@ fn byte(value: f32) -> u8 {
     value.round().clamp(0.0, 255.0) as u8
 }
 
-/// All buffers must describe the same dimensions and may not overlap.
 /// Source and output are RGBA8; opacity is a unit float per pixel.
 /// A nonzero exclusion explicitly classifies a source pixel as background.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn dance_deck_matte(
-    source: *const u8,
-    output: *mut u8,
-    mask: *const f32,
-    exclusion: *const u8,
-    scratch: *mut u8,
-    width: u32,
-    height: u32,
-    fill: i32,
+pub fn matte(
+    source: &[u8],
+    output: &mut [u8],
+    mask: &[f32],
+    exclusion: &[u8],
+    alpha: &mut [u8],
+    [width, height]: [usize; 2],
+    fill: Option<[u8; 3]>,
 ) {
-    let (width, height) = (width as usize, height as usize);
     let len = width * height;
-    if len == 0 {
-        return;
-    }
-    let (source, output, mask, exclusion, alpha) = unsafe {
-        (
-            slice::from_raw_parts(source, len * 4),
-            slice::from_raw_parts_mut(output, len * 4),
-            slice::from_raw_parts(mask, len),
-            slice::from_raw_parts(exclusion, len),
-            slice::from_raw_parts_mut(scratch, len),
-        )
-    };
-    let fill_rgb = [
-        ((fill >> 16) & 255) as f32,
-        ((fill >> 8) & 255) as f32,
-        (fill & 255) as f32,
-    ];
     for p in 0..len {
         alpha[p] = if exclusion[p] == 0 {
             byte(mask[p] * source[p * 4 + 3] as f32)
@@ -196,7 +177,7 @@ pub unsafe extern "C" fn dance_deck_matte(
             } else {
                 a
             };
-            if fill >= 0 {
+            if let Some(fill_rgb) = fill.map(|rgb| rgb.map(f32::from)) {
                 for c in 0..3 {
                     target[c] = byte(fill_rgb[c] + a * (rgb[c] - fill_rgb[c]));
                 }

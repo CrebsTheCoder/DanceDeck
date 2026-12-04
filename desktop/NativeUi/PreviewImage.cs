@@ -13,6 +13,7 @@ internal sealed class PreviewImage : IDisposable
 {
     internal const int Edge = 256;
     const int MaxAnimatedDecodeEdge = Edge * 2;
+    const int MaxLocalPosterDecodeEdge = 1024;
     const int MaxRemoteBytes = 3 * 1024 * 1024;
     static readonly HttpClient Http = new(new SocketsHttpHandler {
         AutomaticDecompression = DecompressionMethods.All, AllowAutoRedirect = false, MaxConnectionsPerServer = 3,
@@ -37,7 +38,7 @@ internal sealed class PreviewImage : IDisposable
 
     internal static async Task<PreviewImage?> OpenLocal(string path, CancellationToken cancel, bool animate = true)
     {
-        return await Task.Run(() => Decode(SKCodec.Create(path), animate), cancel);
+        return await Task.Run(() => Decode(SKCodec.Create(path), animate, localPoster: !animate), cancel);
     }
 
     internal static async Task<PreviewImage?> OpenRemote(string address, CancellationToken cancel, bool animate = false)
@@ -69,7 +70,7 @@ internal sealed class PreviewImage : IDisposable
         && new[] { "steamusercontent.com", "steamuserimages-a.akamaihd.net", "steamstatic.com", "steamcdn-a.akamaihd.net" }
             .Any(domain => uri.Host == domain || uri.Host.EndsWith("." + domain, StringComparison.Ordinal));
 
-    static PreviewImage? Decode(SKCodec? codec, bool animate)
+    static PreviewImage? Decode(SKCodec? codec, bool animate, bool localPoster = false)
     {
         if (codec == null) return null;
         try {
@@ -78,6 +79,8 @@ internal sealed class PreviewImage : IDisposable
             double ratio = Math.Min(1, Edge / (double)Math.Max(src.Width, src.Height));
             var size = new PixelSize(Math.Max(1, (int)Math.Round(src.Width * ratio)), Math.Max(1, (int)Math.Round(src.Height * ratio)));
             var scaled = codec.GetScaledDimensions((float)ratio);
+            // Let the prepared poster path handle sources that would need a large scratch bitmap.
+            if (localPoster && Math.Max(scaled.Width, scaled.Height) > MaxLocalPosterDecodeEdge) return null;
             // Some animated codecs only decode at source size. Keep a still when
             // that would allocate a full-size frame for a small library thumbnail.
             if (animate && Math.Max(scaled.Width, scaled.Height) <= MaxAnimatedDecodeEdge && codec.FrameCount > 1) {
@@ -168,12 +171,14 @@ internal sealed class PreviewImage : IDisposable
         double average = (primary.R + primary.G + primary.B) / 3;
         double fallback = Math.Max(primary.R, Math.Max(primary.G, primary.B)) < 100 ? 180 : 0;
         if (secondary.Weight == 0) secondary = (fallback, fallback, fallback, 0);
-        Color Shade(double strength) {
-            byte Channel(double value, double other) => (byte)Math.Round(
-                Math.Clamp(value + (value - average) * .22, 0, 255) * (1 - strength) + other * strength);
+        Color Shade(double neutral, double amount) {
+            byte Channel(double value, double other) {
+                double accent = Math.Clamp(value + (value - average) * .22, 0, 255) * .92 + other * .08;
+                return (byte)Math.Round(accent * (1 - amount) + neutral * amount);
+            }
             return Color.FromRgb(Channel(primary.R, secondary.R), Channel(primary.G, secondary.G), Channel(primary.B, secondary.B));
         }
-        return (Shade(.08), Shade(.20), extent > 0 ? Math.Clamp(.85 / extent, 1, 1.4) : 1);
+        return (Shade(255, .26), Shade(0, .19), extent > 0 ? Math.Clamp(.85 / extent, 1, 1.4) : 1);
     }
 
     void Schedule(long now) => nextFrame = now + Stopwatch.Frequency * Math.Max(40, frames[index].Duration) / 1000;

@@ -1,0 +1,9 @@
+[package]
+name = "dance-deck-beat"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "beat_analysis"
+path = "../beat-analysis.rs"
+crate-type = ["cdylib"]

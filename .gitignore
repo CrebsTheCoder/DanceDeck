@@ -2,9 +2,11 @@
 node_modules/
 /build-webview2/
 /build-native/
+/.build-native-*/
 /dist/
 /dist-release/
 /releases/
+/target/
 **/bin/
 **/obj/
 **/publish/
@@ -27,9 +29,6 @@ node_modules/
 *.err
 *.tmp
 *.next
-
-# Downloaded by build-installer.ps1; keep source assets and SDL3.dll tracked
-/installer/MicrosoftEdgeWebview2Setup.exe
 
 # Local credentials and machine-specific configuration
 .env

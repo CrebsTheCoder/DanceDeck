@@ -4,8 +4,21 @@ const path = require('node:path');
 const os = require('node:os');
 const { pathToFileURL } = require('node:url');
 const { spawnSync } = require('node:child_process');
-const root = path.join(__dirname, '..'), build = path.join(root, 'build-native');
+const root = path.join(__dirname, '..');
+const build = path.resolve(process.env.DANCEDECK_TEST_APP_ROOT || path.join(root, 'build-native'));
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'dance-deck-desktop-'));
+function files(directory) {
+  return fs.readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+    const file = path.join(directory, entry.name);
+    return entry.isDirectory() ? files(file) : [file];
+  });
+}
+const payload = files(build);
+assert.ok(payload.some(file => path.basename(file).toLowerCase() === 'dance-deck-backend.exe'), 'Rust backend is missing from the app bundle.');
+assert.ok(!payload.some(file => path.basename(file).toLowerCase() === 'node.exe'), 'The app bundle must not contain Node.js.');
+assert.ok(!payload.some(file => path.relative(path.join(build, 'app'), file).split(path.sep)[0] !== '..'
+  && ['.js', '.cjs', '.mjs'].includes(path.extname(file).toLowerCase())), 'Runtime JavaScript files must not be staged.');
+assert.ok(!payload.some(file => file.toLowerCase().includes(`${path.sep}node_modules${path.sep}`)), 'Node modules must not be staged.');
 const folder = path.join(temporary, 'assets'); fs.mkdirSync(folder);
 const ffmpeg = require('ffmpeg-static');
 const fixture = path.join(folder, 'fixture.apng');
@@ -23,7 +36,12 @@ fs.writeFileSync(workshop, JSON.stringify(Array.from({ length: 120 }, (_, i) => 
   preview: pathToFileURL(path.join(folder, 'preview-01.gif')).href,
 }))));
 const report = path.join(temporary, 'self-test.json');
-const result = spawnSync(path.join(build, 'Dance Deck.exe'), ['--self-test'], { windowsHide:true, timeout:110000, env:{...process.env,DANCEDECK_DATA:temporary,DANCEDECK_TEST_LIBRARY_ONLY:'1',DANCEDECK_NATIVE_TEST_HIDDEN:'1',DANCEDECK_WORKSHOP_FIXTURE:workshop} });
+const systemRoot = process.env.SystemRoot || 'C:\\Windows';
+const result = spawnSync(path.join(build, 'Dance Deck.exe'), ['--self-test'], {
+  windowsHide:true, timeout:110000,
+  env:{...process.env,PATH:`${systemRoot}\\System32;${systemRoot}`,DANCEDECK_DATA:temporary,
+    DANCEDECK_TEST_LIBRARY_ONLY:'1',DANCEDECK_NATIVE_TEST_HIDDEN:'1',DANCEDECK_WORKSHOP_FIXTURE:workshop},
+});
 assert.equal(result.status, 0, result.error?.message || result.stderr?.toString());
 const summary = JSON.parse(fs.readFileSync(report)); assert.equal(summary.ok,true,JSON.stringify(summary));
 assert.equal(summary.local, 18);

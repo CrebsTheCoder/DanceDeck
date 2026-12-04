@@ -1,0 +1,3 @@
+[workspace]
+members = ["app/backend", "native/beat", "native/matte"]
+resolver = "3"

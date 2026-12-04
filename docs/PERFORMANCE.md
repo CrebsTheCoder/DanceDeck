@@ -88,9 +88,13 @@ Five samples per tab with the same 18 distinct 240 × 180, four-second, 24 FPS G
 | Library, 18 animations | 469 MB | 250 MB | 79.4% | 25.6% |
 | Workshop, 18 thumbnails | 524 MB | 237 MB | 56.5% | 4.6% |
 
-The Workshop reference played the GIF thumbnails. The native Workshop displays their first frame. The new process tree contained zero WebView2 processes in both tabs. [Reproduce the measurement](DESKTOP.md#matched-ui-benchmark)
+The Workshop reference played the GIF thumbnails. The native Workshop displays their first frame. The new process tree contained zero WebView2 processes in both tabs.
 
-For a breakdown of the current Windows process tree, run `node tools/profile-ui.cjs --native-only --with-stage`. It measures the library, Workshop, the minimized window, and one desktop character with the library minimized. Private memory is committed process memory. Working set counts the pages currently resident for each process, so the figures can differ from Task Manager and exclude dedicated GPU memory.
+For a breakdown of the current Windows process tree, run `node tools/profile-ui.cjs --with-stage`. It measures the library, Workshop, the minimized window, and one desktop character with the library minimized. Private memory is committed process memory. Working set counts the pages currently resident for each process, so the figures can differ from Task Manager and exclude dedicated GPU memory.
+
+### Historical pre-Rust profiler samples
+
+The measurements below are from the previous Node-backed desktop architecture. They are retained for comparison and are not a current memory baseline.
 
 ### Sharper preview build
 
@@ -105,19 +109,19 @@ The 18 GIF fixtures produced 240 × 180 library loops in the updated build and 1
 
 In the updated Library sample, Avalonia accounted for 187 MiB and 98.8% of one core, and Node accounted for 57 MiB and 1.3% of one core. The stage sample added about 46 MiB across the native renderer and FFmpeg. Results vary with the source, animation count, display scale, and graphics driver.
 
-The Avalonia host now receives prepared media as file URLs, so Node only needs indexed asset IDs for source lookup. The legacy HTTP bridge is created only for the WebView2 build. Node still coordinates saved preferences, library scanning, stage commands, Steam Workshop, Beat Sync, media tools, and updates. Replacing it would reduce the runtime footprint. The profiling run puts most preview CPU in the Avalonia process, where the preview decoder and renderer run.
+The Rust migration has since replaced that Node backend and removes Node from the installer. Rust now coordinates settings, library scanning, stage commands, Workshop, Beat Sync, media caching and tools, downloads, and updates. Re-profile the current build before using these historical process and memory figures as a baseline.
 
 ## Verification
 
 The local Miku benchmark used `mikubuenahall.apng`: 1350 x 1012, 448 frames, approximately 60 FPS.
 
 - Standalone native tests produced the first frame in about **0.75-1.0 seconds**, with no compressed-video preparation.
-- A complete app integration test produced the native first frame in **1.23-1.32 seconds**, created **one Chromium window for the library and zero Chromium dancer windows**, and recorded **zero desktop compilations** through repeated 80/1000/160/1000 DIP resize requests.
+- The pre-Rust app integration test produced the native first frame in **1.23-1.32 seconds**, created **one Chromium window for the library and zero Chromium dancer windows**, and recorded **zero desktop compilations** through repeated 80/1000/160/1000 DIP resize requests.
 - The integration test also started an actual library video preview automatically and verified that backgrounding disposed it.
 - The native loop test presented **542 frames over roughly nine seconds**, crossing the 448-frame APNG loop boundary. The displayed-plus-queued count remained **two**, with a separate single in-flight read buffer.
 - A native GIF test (`frieren1.gif`, 632 x 448, 50 frames at 10 FPS) produced its first frame in **0.26 seconds**.
 - Native render captures at **100 x 100** and **1000 x 1000** retained the character and transparency. Both were checked after correcting the SDL swapchain-size issue.
-- A short full-detail Miku test measured about **111-119 MB private memory for the SDL host** and **113 MB for its FFmpeg decoder**. These are individual process measurements, not the total app RAM, and exclude the Electron library/settings processes and dedicated GPU memory. No fixed RAM ceiling is promised.
+- A historical short full-detail Miku test measured about **111-119 MB private memory for the SDL host** and **113 MB for its FFmpeg decoder**. These are individual process measurements, not the total app RAM, and exclude the former Electron library/settings processes and dedicated GPU memory. No fixed RAM ceiling is promised.
 - Eight regression tests cover native resize/command routing, duplicate futures, memory-budget queue priorities, failure recovery, preview cancellation, automatic visible previews, background disposal, the retained legacy hitbox path, opt-in clock ownership and slow-tempo Beat Sync.
 
 Run `npm test` and `npm run check`. Build the character renderer with `npm run build:native`. `npm run test:desktop` checks the compiled Avalonia app with isolated settings and generated media. `npm run test:native` checks overlay input and clock behavior, including 20 hover transitions before any frame repaint.

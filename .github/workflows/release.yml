@@ -54,6 +54,9 @@ jobs:
       - name: Build desktop app
         run: npm run build:desktop
 
+      - name: Test desktop without Node on PATH
+        run: npm run test:desktop
+
       - name: Test native clock and geometry
         run: |
           & ./native/publish/DanceDeck.Renderer.exe --self-test
@@ -68,6 +71,9 @@ jobs:
 
       - name: Build installer
         run: npm run build:installer
+
+      - name: Test fresh install and upgrade
+        run: npm run test:installer
 
       - name: Package portable app
         run: |

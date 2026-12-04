@@ -1,7 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { NativeDancer } = require('../app/native-renderer');
-const { MediaCache } = require('../app/media-cache');
 
 test('native resize changes physical bounds without raising or recreating the character', () => {
   const commands = [];
@@ -29,20 +28,6 @@ test('native resize changes physical bounds without raising or recreating the ch
   assert.deepEqual(dancer.getBounds(), { x: 100, y: 200, width: 1000, height: 1000 });
   dancer.receive({ type: 'closed' }); dancer.receive({ type: 'closed' });
   assert.equal(closed, 1); assert.equal(host.windows.size, 0);
-});
-
-test('hiding the library aborts preview work and removes queued preview futures', async () => {
-  const cache = new MediaCache('unused', { cores: 2, memory: 4 * 1024 ** 3 });
-  let release;
-  const running = cache.enqueue('poster', 1, () => new Promise(resolve => { release = resolve; }));
-  const queuedPoster = cache.enqueue('queued-poster', 1, () => assert.fail('cancelled poster ran'));
-  const preview = cache.enqueue('preview', 2, () => assert.fail('cancelled preview ran'));
-  const controller = new AbortController(); cache.previewControllers.add(controller);
-  await new Promise(resolve => setImmediate(resolve));
-  cache.cancelPreviews(); assert.ok(controller.signal.aborted);
-  await assert.rejects(queuedPoster, /Preview paused/);
-  await assert.rejects(preview, /Preview paused/);
-  release(); await running;
 });
 
 // Desktop startup must not wait for a whole-animation transcode again.
