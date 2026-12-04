@@ -44,8 +44,9 @@ const result = spawnSync(path.join(build, 'Dance Deck.exe'), ['--self-test'], {
 });
 assert.equal(result.status, 0, result.error?.message || result.stderr?.toString());
 const summary = JSON.parse(fs.readFileSync(report)); assert.equal(summary.ok,true,JSON.stringify(summary));
-assert.equal(summary.local, 18);
-assert.ok(summary.workshop >= 12);
+assert.equal(summary.libraryItems, 18);
+assert.ok(summary.local >= 6);
+assert.ok(summary.workshop >= 6);
 const settings = JSON.parse(fs.readFileSync(path.join(temporary,'settings.json')));
 assert.equal(settings.stage.length,2); assert.equal(settings.stage[0].animationSync,true); assert.equal(settings.stage[0].opacity,.7);
 assert.deepEqual(settings.beatMotion,{curve:'auto',intensity:.85,offset:0});

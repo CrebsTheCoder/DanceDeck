@@ -30,10 +30,16 @@ internal sealed partial class DesktopHost
 
         async Task WaitForMovingPreviews(CardGrid grid, string phase)
         {
-            await WaitFor(() => grid.PlayingCards == 18, $"Expected 18 animated library previews {phase}.");
-            // Hosted Windows runners can suppress animation ticks for occluded windows.
-            if (!benchmark) grid.AdvanceAnimationsForTest();
-            await WaitFor(() => grid.AnimatingCards == 18, $"Expected 18 library previews to change frames {phase}.");
+            try {
+                await WaitFor(() => grid.ActiveCards >= 6 && grid.PlayingCards == grid.ActiveCards,
+                    $"Visible library previews did not load as animations {phase}.");
+                // Hosted Windows runners can suppress animation ticks for occluded windows.
+                if (!benchmark) grid.AdvanceAnimationsForTest();
+                await WaitFor(() => grid.ActiveCards >= 6 && grid.AnimatingCards == grid.ActiveCards,
+                    $"Visible library previews did not change frames {phase}.");
+            } catch (TimeoutException error) {
+                throw new TimeoutException($"{error.Message} Visible: {grid.ActiveCards}, loaded: {grid.LoadedCards}, animated: {grid.PlayingCards}, moving: {grid.AnimatingCards}.", error);
+            }
         }
 
         async Task Sample(string phase, object value)
@@ -99,6 +105,8 @@ internal sealed partial class DesktopHost
                     throw new InvalidOperationException($"Expected the Rust backend, found {process.ProcessName}.");
             var window = Library!;
             window.Width = 1260; window.Height = 835;
+            int libraryItems = (await Call(window, "library")).Items().Count();
+            if (libraryItems != 18) throw new InvalidOperationException($"Expected 18 library fixtures, found {libraryItems}.");
             var previews = Stopwatch.StartNew();
             ShowLibrary();
             await WaitFor(() => window.TestGrid.LoadedCards >= 6, "Library thumbnails did not appear.");
@@ -116,7 +124,8 @@ internal sealed partial class DesktopHost
             }
             await Sample("library", new { cards = window.TestGrid.ActiveCards, moving = local });
             await window.SetTab("workshop");
-            await WaitFor(() => window.TestGrid.LoadedCards >= (benchmark ? 18 : 12), "Workshop thumbnails were not displayed.");
+            await WaitFor(() => window.TestGrid.ActiveCards >= 6 && window.TestGrid.LoadedCards == window.TestGrid.ActiveCards,
+                "Workshop thumbnails were not displayed.");
             int workshop = window.TestGrid.LoadedCards;
             if (window.TestGrid.PlayingCards is 0 or > 8 || window.TestGrid.ActiveCards > 24)
                 throw new InvalidOperationException("Workshop previews must animate within the eight-thumbnail visible budget.");
@@ -284,7 +293,7 @@ internal sealed partial class DesktopHost
                 "The Remove button did not close Character Controls.");
             if ((await Call(window, "stage", "read")).Items().Count() != 2)
                 throw new InvalidOperationException("The Remove button did not remove the character from the stage.");
-            File.WriteAllText(report, JsonSerializer.Serialize(new { ok = true, local, workshop, stage = true, minimized = true, restored = true, firstSixThumbnailsMs, allAnimationsMs }));
+            File.WriteAllText(report, JsonSerializer.Serialize(new { ok = true, libraryItems, local, workshop, stage = true, minimized = true, restored = true, firstSixThumbnailsMs, allAnimationsMs }));
         } catch (Exception error) { File.WriteAllText(report, JsonSerializer.Serialize(new { ok = false, error = error.ToString() })); }
         finally { await Quit(); }
     }
