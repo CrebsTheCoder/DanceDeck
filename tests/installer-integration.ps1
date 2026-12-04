@@ -121,6 +121,14 @@ function Test-InstalledDesktop {
     if ($LASTEXITCODE -ne 0) { throw "Installed desktop test failed with exit code $LASTEXITCODE." }
 }
 
+function Get-SignInTaskXml {
+    # A missing task is expected on a fresh profile. Windows PowerShell 5
+    # treats schtasks stderr as an error even when it is redirected.
+    $ErrorActionPreference = 'Continue'
+    $xml = & $tasksExe /Query /TN $taskName /XML 2>$null
+    if ($LASTEXITCODE -eq 0) { return $xml }
+}
+
 $uninstallSnapshots = @{}
 $runSnapshots = @{}
 $approvedSnapshots = @{}
@@ -150,8 +158,8 @@ $profileSettings = Join-Path $profile 'settings.json'
 $savedSettings = $null
 
 try {
-    $taskXml = & $tasksExe /Query /TN $taskName /XML 2>$null
-    $hadTask = $LASTEXITCODE -eq 0
+    $taskXml = Get-SignInTaskXml
+    $hadTask = $null -ne $taskXml
     if ($hadTask) { [IO.File]::WriteAllText($taskBackup, ($taskXml -join "`r`n"), [Text.Encoding]::Unicode) }
     for ($index = 0; $index -lt $shortcuts.Count; $index++) {
         $shortcut = $shortcuts[$index]
@@ -225,8 +233,9 @@ try {
     if ($hadTask) {
         & $tasksExe /Create /TN $taskName /XML $taskBackup /F | Out-Null
         if ($LASTEXITCODE -ne 0) { Write-Warning 'Could not restore the previous sign-in task.' }
-    } else {
-        & $tasksExe /Delete /TN $taskName /F 2>$null | Out-Null
+    } elseif (Get-SignInTaskXml) {
+        & $tasksExe /Delete /TN $taskName /F | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-Warning "Could not remove the test sign-in task." }
     }
     foreach ($entry in $shortcutBackups) {
         if ($entry.Existed) {
