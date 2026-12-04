@@ -14,6 +14,9 @@ sealed class Frame : IDisposable
 
 sealed class Decoder : IDisposable
 {
+    static readonly object threadBudgetLock = new();
+    static readonly int extraThreadBudget = Math.Clamp(Environment.ProcessorCount - 2, 0, 10);
+    static int extraThreadsInUse;
     // A two-frame lookahead absorbs decoder scheduling jitter without caching the animation.
     public readonly Channel<Frame> Frames = Channel.CreateBounded<Frame>(new BoundedChannelOptions(2) { SingleReader = false, SingleWriter = true, FullMode = BoundedChannelFullMode.Wait });
     readonly Stack<FrameBuffer> buffers = new();
@@ -55,13 +58,31 @@ sealed class Decoder : IDisposable
         if (Durations.Length > 0) { FPS = Durations.Length / imageDuration; Still = Durations.Length == 1; }
         _ = Task.Run(() => Run(ffmpeg, file, Math.Max(0, startFrame), inputCodec));
     }
+
+    int ReserveExtraThreads(string file)
+    {
+        if (Still || Durations.Length < 2) return 0;
+        var (width, height) = Dimensions(file, pngOnly: true);
+        if ((long)width * height < 1_000_000) return 0;
+
+        // APNG supports frame threading. Share a bounded number of workers
+        // across large sources so several dancers do not multiply memory use.
+        lock (threadBudgetLock) {
+            int extra = Math.Min(5, extraThreadBudget - extraThreadsInUse);
+            extraThreadsInUse += extra;
+            return extra;
+        }
+    }
+
     async Task Run(string ffmpeg, string file, int startFrame, string inputCodec)
     {
         string errors = ""; Task? stderr = null;
+        int extraThreads = 0;
         try
         {
+            extraThreads = ReserveExtraThreads(file);
             var info = new ProcessStartInfo(ffmpeg) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            foreach (var arg in new[] { "-hide_banner", "-loglevel", "info", "-nostdin", "-threads", "1", "-filter_threads", "1", "-stream_loop", "-1", "-i", file, "-an", "-vf", "scale=w='min(2048,iw)':h='min(2048,ih)':force_original_aspect_ratio=decrease:flags=lanczos", "-c:v", "bmp", "-threads", "1", "-pix_fmt", "bgra", "-fps_mode", "passthrough", "-f", "image2pipe", "pipe:1" }) info.ArgumentList.Add(arg);
+            foreach (var arg in new[] { "-hide_banner", "-loglevel", "info", "-nostdin", "-threads", (1 + extraThreads).ToString(), "-filter_threads", "1", "-stream_loop", "-1", "-i", file, "-an", "-vf", "scale=w='min(2048,iw)':h='min(2048,ih)':force_original_aspect_ratio=decrease:flags=lanczos", "-c:v", "bmp", "-threads", "1", "-pix_fmt", "bgra", "-fps_mode", "passthrough", "-f", "image2pipe", "pipe:1" }) info.ArgumentList.Add(arg);
             if (inputCodec is "libvpx" or "libvpx-vp9") {
                 int inputIndex = info.ArgumentList.IndexOf("-i");
                 info.ArgumentList.Insert(inputIndex, "-c:v");
@@ -106,6 +127,7 @@ sealed class Decoder : IDisposable
                     if (width <= 0 || width > 2048 || height == 0 || Math.Abs(height) > 2048 || bits != 32 || offset < 54 || (long)offset + (long)width * 4 * Math.Abs(height) > length) throw new IOException("Unsupported decoded frame layout.");
                     frame = new Frame { Data = bytes, Return = Return, Width = width, Height = Math.Abs(height), BottomUp = height > 0, Offset = offset, Stride = width * 4, Index = index, Duration = Durations.Length > 0 ? Durations[index % Durations.Length] : 1 / FPS };
                     await Frames.Writer.WriteAsync(frame, stop.Token); frame = null; bytes = null!; index++; Decoded++;
+                    Host.Wake();
                     if (Still) break;
                 } finally { frame?.Dispose(); if (bytes != null && frame == null) Return(bytes); }
             }
@@ -114,9 +136,13 @@ sealed class Decoder : IDisposable
         catch (Exception error) { if (!stop.IsCancellationRequested) Error = error.Message + " " + errors[^Math.Min(250, errors.Length)..]; }
         finally {
             Frames.Writer.TryComplete();
+            Host.Wake();
             try { if (process != null && !process.HasExited) process.Kill(true); } catch { }
             if (stop.IsCancellationRequested) while (Frames.Reader.TryRead(out var queued)) queued.Dispose();
             try { if (stderr != null) await stderr; } catch { }
+            if (extraThreads > 0) {
+                lock (threadBudgetLock) extraThreadsInUse -= extraThreads;
+            }
             process?.Dispose();
         }
     }
@@ -126,13 +152,13 @@ sealed class Decoder : IDisposable
         while (Frames.Reader.TryRead(out var frame)) frame.Dispose();
         lock (bufferLock) while (buffers.TryPop(out var buffer)) buffer.Release();
     }
-    public static (int Width, int Height) Dimensions(string file) {
+    public static (int Width, int Height) Dimensions(string file, bool pngOnly = false) {
         using var stream = File.OpenRead(file);
         Span<byte> header = stackalloc byte[24];
         int count = stream.Read(header);
         if (count >= 24 && header[0] == 137 && header[1] == 'P')
             return (BinaryPrimitives.ReadInt32BigEndian(header[16..]), BinaryPrimitives.ReadInt32BigEndian(header[20..]));
-        if (count >= 10 && header[0] == 'G' && header[1] == 'I')
+        if (!pngOnly && count >= 10 && header[0] == 'G' && header[1] == 'I')
             return (BinaryPrimitives.ReadUInt16LittleEndian(header[6..]), BinaryPrimitives.ReadUInt16LittleEndian(header[8..]));
         return (0, 0);
     }

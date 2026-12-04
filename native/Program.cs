@@ -7,6 +7,7 @@ static class Host
 {
     public static readonly Dictionary<string, Dancer> Dancers = new();
     public static readonly ConcurrentQueue<JsonElement> Commands = new();
+    static readonly AutoResetEvent commandReady = new(false);
     public static readonly List<nint> Protected = new();
     public static string Ffmpeg = "";
     public static bool SnapEnabled = true;
@@ -14,6 +15,7 @@ static class Host
     static double groupEpoch, groupFPS = 30;
     static BeatMotion globalBeat = new();
     public static double Now => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+    internal static void Wake() => commandReady.Set();
     public static void ConfigureGroup(double epoch, double fps, double now) {
         if (groupEpoch != epoch) { groupEpoch = epoch; GroupClock.Reset(now, Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - epoch) / 1000 * fps * globalBeat.Rate(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())); }
         groupFPS = Math.Clamp(fps, 1, 120); AdvanceGroup(now);
@@ -53,12 +55,17 @@ static class Host
             Ffmpeg = args.Length > 0 ? args[0] : throw new ArgumentException("FFmpeg path is required.");
             Sdl.Require(Sdl.SDL_Init(0x20));
             _ = Task.Run(async () => {
-                try { while (await Console.In.ReadLineAsync() is { } line) { using var json = JsonDocument.Parse(line); Commands.Enqueue(json.RootElement.Clone()); } }
+                try {
+                    while (await Console.In.ReadLineAsync() is { } line) {
+                        using var json = JsonDocument.Parse(line);
+                        Commands.Enqueue(json.RootElement.Clone());
+                        Wake();
+                    }
+                }
                 catch (Exception e) { Emit(new { type = "fatal", message = e.Message }); }
-                finally { stopping = true; }
+                finally { stopping = true; Wake(); }
             });
             Emit(new { type = "host-ready", backend = "SDL3", pid = Environment.ProcessId });
-            double lastPointerCheck = 0;
             var layer = new OverlayLayer();
             while (!stopping) {
                 while (Commands.TryDequeue(out var command)) {
@@ -72,11 +79,7 @@ static class Host
                 double now = Now; AdvanceGroup(now);
                 foreach (var dancer in Dancers.Values.ToArray()) dancer.Tick(now);
                 if (Dancers.Count != 0) layer.Tick(now);
-                if (now - lastPointerCheck >= .033) {
-                    lastPointerCheck = now; Win.GetCursorPos(out var pointer);
-                    foreach (var dancer in Dancers.Values) dancer.UpdateInterest(pointer.x, pointer.y);
-                }
-                Thread.Sleep(Dancers.Count == 0 ? 16 : Dancers.Values.Min(dancer => dancer.WaitMilliseconds(now)));
+                commandReady.WaitOne(Dancers.Count == 0 ? 16 : Dancers.Values.Min(dancer => dancer.WaitMilliseconds()));
             }
             foreach (var dancer in Dancers.Values.ToArray()) dancer.Dispose();
             Sdl.SDL_Quit(); return 0;
@@ -136,7 +139,15 @@ sealed class Dancer : IDisposable
     BeatMotion beat = new();
     public double TargetFPS, SharedFPS = 30, Epoch;
     float opacity = 1;
-    public float Opacity { get => opacity; set { if (opacity != value) { opacity = value; Dirty = true; } } }
+    public float Opacity {
+        get => opacity;
+        set {
+            if (opacity == value) return;
+            bool changedInput = (opacity <= 0) != (value <= 0);
+            opacity = value; Dirty = true;
+            if (changedInput) UpdateInputStyle();
+        }
+    }
     public int WindowWidth => width;
     public int WindowHeight => height;
     public AlignmentRect? ContentBounds => ContentRect();
@@ -144,7 +155,7 @@ sealed class Dancer : IDisposable
     public string? CapturePath;
     readonly Win.WndProc callback;
     readonly nint previous;
-    bool ready, destroyed, hidden, dragging, rightHeld;
+    bool ready, destroyed, hidden, dragging;
     int width, height, dragX, dragY, dragCursorX, dragCursorY;
     double lastState;
     PixelBounds visiblePixels;
@@ -152,7 +163,6 @@ sealed class Dancer : IDisposable
     AlignmentRect dragOutline;
     readonly List<(AlignmentRect Rect, nint Monitor)> dragTargets = new();
     bool snapped;
-    bool? clickThrough;
     readonly LayeredPresenter layered = new();
     Sdl.Rect destination;
     public Dancer(string id, string file, int x, int y, int w, int h, bool testHidden, string timings = "", string codec = "")
@@ -172,7 +182,7 @@ sealed class Dancer : IDisposable
             if (Hwnd == 0) throw new InvalidOperationException("SDL did not expose its native window handle.");
             var style = Win.GetWindowLongPtrW(Hwnd, -20).ToInt64();
             // Keep one layered surface for the full lifetime of the overlay.
-            Win.SetWindowLongPtrW(Hwnd, -20, new nint((style | 0x080800A0L) & ~0x00040000L));
+            Win.SetWindowLongPtrW(Hwnd, -20, new nint((style | 0x08080080L) & ~0x00040020L));
             WindowId = Sdl.SDL_GetWindowID(Window);
             callback = Procedure; previous = Win.SetWindowLongPtrW(Hwnd, -4, Marshal.GetFunctionPointerForDelegate(callback));
             Decode = new Decoder(Host.Ffmpeg, file, timingFile: timingFile, inputCodec: inputCodec);
@@ -180,10 +190,13 @@ sealed class Dancer : IDisposable
     }
     public void Bounds(int x, int y, int w, int h)
     {
-        width = Math.Clamp(w, 80, 16384); height = Math.Clamp(h, 80, 16384);
+        w = Math.Clamp(w, 80, 16384); h = Math.Clamp(h, 80, 16384);
+        if (Win.GetWindowRect(Hwnd, out var rect)
+            && rect.left == x && rect.top == y && rect.right - x == w && rect.bottom - y == h) return;
         // NOZORDER/NOACTIVATE: resizing cannot jump above the controls.
-        Sdl.Require(Sdl.SDL_SetWindowSize(Window, width, height));
-        Sdl.Require(Sdl.SDL_SetWindowPosition(Window, x, y));
+        if (!Win.SetWindowPos(Hwnd, 0, x, y, w, h, 0x14))
+            throw new System.ComponentModel.Win32Exception();
+        width = w; height = h;
         Dirty = true;
     }
     AlignmentRect? ContentRect(PixelBounds? measured = null, int? size = null)
@@ -246,16 +259,16 @@ sealed class Dancer : IDisposable
     {
         if (hidden || !ready) return;
         Sdl.SDL_ShowWindow(Window); Visible = true;
-        Win.GetCursorPos(out var cursor); UpdateInterest(cursor.x, cursor.y);
         Win.SetWindowPos(Hwnd, Win.Topmost, 0, 0, 0, 0, 0x13); Host.RaiseProtected();
     }
-    double IndependentRate => (TargetFPS > 0 ? Math.Clamp(TargetFPS / Decode.FPS, .1, 16) : 1)
+    double IndependentRate => (TargetFPS > 0 ? TargetFPS / Decode.FPS : 1)
         * beat.Rate(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
     public double ClockPosition => Shared ? Host.GroupClock.Position : ownClock.Position;
     public double EffectiveRate => Shared ? Host.GroupClock.Rate / Math.Max(1, Decode.FPS) : ownClock.Rate;
-    public int WaitMilliseconds(double now) {
-        if (firstDecoded || Current == null) return 4;
-        if (Dirty) return 1; if (Decode.Still) return 16;
+    public int WaitMilliseconds() {
+        if (Dirty && Current != null) return 1;
+        if (Decode.Still || !Decode.Frames.Reader.TryPeek(out _)) return 16;
+        if (firstDecoded) return 1;
         double delay = Shared ? (sharedNext - Host.GroupClock.Position) / Host.GroupClock.Rate : (sourceEnd - ownClock.Position) / ownClock.Rate;
         return Math.Clamp((int)(delay * 1000), 1, 16);
     }
@@ -263,7 +276,15 @@ sealed class Dancer : IDisposable
         double now = Host.Now; beat = value;
         ownClock.SetRate(IndependentRate, now); if (Shared) Host.ConfigureBeat(beat, now);
     }
-    public void SetFPS(double fps) { TargetFPS = fps; ownClock.SetRate(IndependentRate, Host.Now); }
+    public void SetFPS(double fps) {
+        if (TargetFPS == fps) return;
+        double now = Host.Now;
+        TargetFPS = fps;
+        ownClock.SetRate(IndependentRate, now);
+        // Drop overdue time when changing speed on a decoder-limited source.
+        // Otherwise lowering FPS keeps playing through the old catch-up burst.
+        if (!Shared && !firstDecoded && ownClock.Position > sourceEnd + .1) ownClock.Reset(now, sourceEnd);
+    }
     public void SetTimeline(bool enabled, double epoch, double fps) {
         double now = Host.Now; bool wasShared = Shared, reset = wasShared && enabled && Epoch != epoch;
         if (enabled) {
@@ -329,7 +350,7 @@ sealed class Dancer : IDisposable
         if (width <= 0 || height <= 0) return;
         double scale = Math.Min((double)width / Current.Width, (double)height / Current.Height);
         destination = new Sdl.Rect { x = (float)((width - Current.Width * scale) / 2), y = (float)((height - Current.Height * scale) / 2), w = (float)(Current.Width * scale), h = (float)(Current.Height * scale) };
-        int flip = (FlipX ? 1 : 0) | ((Current.BottomUp != FlipY) ? 2 : 0);
+        int flip = (FlipX ? 1 : 0) | (FlipY ? 2 : 0);
         var outline = dragging ? FrameGeometry.Project(visiblePixels, destination, Current.Width, Current.Height, FlipX, FlipY) : default;
         layered.Present(Hwnd, Current, width, height, destination, flip, Opacity, outline, snapped);
         if (CapturePath != null) {
@@ -337,28 +358,25 @@ sealed class Dancer : IDisposable
         }
         Rendered++;
     }
-    public void UpdateInterest(int x, int y)
+    void UpdateInputStyle()
     {
-        if (!Visible || destroyed) return;
-        bool pass = !dragging && !rightHeld && !Hit(x, y);
         long style = Win.GetWindowLongPtrW(Hwnd, -20).ToInt64();
-        // Change only input routing so the displayed frame survives entry and exit.
-        long next = pass ? style | 0x20L : style & ~0x20L;
-        if (clickThrough == pass && style == next) return;
+        // Windows routes hits through transparent layered pixels. Force the
+        // whole window to pass through only when locked or fully invisible.
+        long next = Locked || Opacity <= 0 ? style | 0x20L : style & ~0x20L;
         if (style != next) Win.SetWindowLongPtrW(Hwnd, -20, new nint(next));
-        clickThrough = pass;
     }
     public void SetLocked(bool value)
     {
         Locked = value;
         if (value) EndDrag();
-        Win.GetCursorPos(out var cursor); UpdateInterest(cursor.x, cursor.y);
+        UpdateInputStyle();
     }
     bool Hit(int screenX, int screenY)
     {
         if (Locked || Opacity <= 0 || Current == null || Host.OverProtected(screenX, screenY)) return false;
-        if (dragging || rightHeld) return true;
-        Win.GetWindowRect(Hwnd, out var rect);
+        if (dragging) return true;
+        if (destination.w <= 0 || destination.h <= 0 || !Win.GetWindowRect(Hwnd, out var rect)) return false;
         double u = (screenX - rect.left - destination.x) / destination.w, v = (screenY - rect.top - destination.y) / destination.h;
         if (u < 0 || v < 0 || u >= 1 || v >= 1) return false;
         if (FlipX) u = 1 - u; if (FlipY) v = 1 - v;
@@ -378,7 +396,10 @@ sealed class Dancer : IDisposable
                 }
                 return result;
             }
-            if (msg == 0x84) { int x = (short)((long)l & 0xffff), y = (short)(((long)l >> 16) & 0xffff); if (!Hit(x, y)) return new nint(-1); }
+            if (msg == 0x84) {
+                int x = (short)((long)l & 0xffff), y = (short)(((long)l >> 16) & 0xffff);
+                return new nint(Hit(x, y) ? 1 : -1); // HTCLIENT or HTTRANSPARENT
+            }
             if (msg == 0x21) return new nint(3); // MA_NOACTIVATE.
             if (msg == 0x201 && !Locked) {
                 Win.GetCursorPos(out var cursor); Win.GetWindowRect(Hwnd, out var rect);
@@ -391,13 +412,17 @@ sealed class Dancer : IDisposable
                 if (now - lastState > .04) { State(); lastState = now; } return 0;
             }
             if (msg == 0x202 && dragging) { EndDrag(); State(); return 0; }
-            if (msg == 0x204 && !Locked) { Win.GetCursorPos(out var cursor); if (!Hit(cursor.x, cursor.y)) return 0; rightHeld = true; Win.SetCapture(Hwnd); return 0; }
-            if (msg == 0x205 && rightHeld) { rightHeld = false; Win.ReleaseCapture(); Host.Emit(new { type = "menu", id = Id }); return 0; }
-            if (msg == 0x215) { dragging = false; rightHeld = false; guides.Dispose(); dragTargets.Clear(); Dirty = true; }
+            if (msg == 0x204 && !Locked && Opacity > 0 && !dragging) {
+                // Use the click Windows already routed to this sprite, even
+                // if the cursor or animation moves before the button goes up.
+                Host.Emit(new { type = "menu", id = Id });
+                return 0;
+            }
+            if (msg == 0x215) { dragging = false; guides.Dispose(); dragTargets.Clear(); Dirty = true; }
         } catch (Exception e) { Host.Emit(new { type = "interaction-error", id = Id, message = e.Message }); }
         return Win.CallWindowProcW(previous, hwnd, msg, w, l);
     }
-    public void EndDrag() { if (dragging || rightHeld) Win.ReleaseCapture(); dragging = false; rightHeld = false; guides.Dispose(); dragTargets.Clear(); Dirty = true; }
+    public void EndDrag() { if (dragging) Win.ReleaseCapture(); dragging = false; guides.Dispose(); dragTargets.Clear(); Dirty = true; }
     void State() { if (Win.GetWindowRect(Hwnd, out var r)) Host.Emit(new { type = "bounds", id = Id, final = !dragging, x = r.left, y = r.top, width = r.right - r.left, height = r.bottom - r.top }); }
     public void Dispose()
     {

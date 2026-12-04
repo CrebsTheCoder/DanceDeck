@@ -9,7 +9,7 @@ sealed class LayeredPresenter : IDisposable
     int width, height, textureWidth, textureHeight;
     Frame? uploaded;
 
-    public unsafe void Present(nint hwnd, Frame frame, int w, int h, Sdl.Rect destination, int flip, float opacity, Sdl.Rect outline, bool snapped)
+    public void Present(nint hwnd, Frame frame, int w, int h, Sdl.Rect destination, int flip, float opacity, Sdl.Rect outline, bool snapped)
     {
         if (renderer == 0 || width != w || height != h) Create(w, h);
         if (texture == 0 || textureWidth != frame.Width || textureHeight != frame.Height) {
@@ -21,14 +21,15 @@ sealed class LayeredPresenter : IDisposable
             Sdl.Require(Sdl.SDL_SetTextureScaleMode(texture, 1));
         }
         if (!ReferenceEquals(uploaded, frame)) {
-            fixed (byte* pixels = frame.Data.GetSpan())
-                Sdl.Require(Sdl.SDL_UpdateTexture(texture, 0, (nint)(pixels + frame.Offset), frame.Stride));
+            Upload(frame);
             uploaded = frame;
         }
         Sdl.Require(Sdl.SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0));
         Sdl.Require(Sdl.SDL_RenderClear(renderer));
         Sdl.Require(Sdl.SDL_SetTextureAlphaModFloat(texture, opacity));
-        Sdl.Require(Sdl.SDL_RenderTextureRotated(renderer, texture, 0, ref destination, 0, 0, flip));
+        Sdl.Require(flip == 0
+            ? Sdl.SDL_RenderTexture(renderer, texture, 0, ref destination)
+            : Sdl.SDL_RenderTextureRotated(renderer, texture, 0, ref destination, 0, 0, flip));
         if (outline.w > 0 && outline.h > 0) {
             Sdl.SDL_SetRenderDrawColor(renderer, 199, 251, 101, 255);
             Sdl.SDL_RenderRect(renderer, ref outline);
@@ -42,6 +43,25 @@ sealed class LayeredPresenter : IDisposable
         var blend = new Win.Blend { opacity = 255, alpha = 1 }; // AC_SRC_OVER, AC_SRC_ALPHA
         if (!Win.UpdateLayeredWindow(hwnd, 0, ref position, ref size, dc, ref origin, 0, ref blend, 2))
             throw new Win32Exception();
+    }
+
+    unsafe void Upload(Frame frame)
+    {
+        var source = frame.Data.GetSpan().Slice(frame.Offset);
+        if (!frame.BottomUp) {
+            fixed (byte* pixels = source)
+                Sdl.Require(Sdl.SDL_UpdateTexture(texture, 0, (nint)pixels, frame.Stride));
+            return;
+        }
+
+        // Normalize BMP row order at the source size so scaling can use SDL's direct blit.
+        Sdl.Require(Sdl.SDL_LockTexture(texture, 0, out nint pixelsTop, out int pitch));
+        try {
+            int rowBytes = frame.Width * 4;
+            for (int y = 0; y < frame.Height; y++)
+                source.Slice((frame.Height - 1 - y) * frame.Stride, rowBytes)
+                    .CopyTo(new Span<byte>((byte*)pixelsTop + y * pitch, rowBytes));
+        } finally { Sdl.SDL_UnlockTexture(texture); }
     }
 
     void Create(int w, int h)

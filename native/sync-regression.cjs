@@ -22,6 +22,17 @@ const distance = (a, b, n) => { const d = Math.abs((a % n + n) % n - (b % n + n)
   assert.ok(distance(joined.frame, Math.floor(joined.clock), 120) <= 3, JSON.stringify(joined));
   assert.ok(joined.decoded < 30, 'joining late must seek instead of decoding a full catch-up sequence: ' + JSON.stringify(joined));
   const b = host.create('independent', file, { x: 0, y: 0, width: 100, height: 100 }); await b.open();
+  async function framesAt(fps) {
+    b.webContents.send('fps', fps);
+    const start = await stats(b);
+    await delay(450);
+    const end = await stats(b);
+    assert.ok(Math.abs(end.rate - fps / 12) < .05, JSON.stringify(end));
+    return (end.frame - start.frame + 120) % 120;
+  }
+  const slow = await framesAt(12);
+  const fast = await framesAt(48);
+  assert.ok(slow > 0 && fast >= slow * 2, `FPS should advance more source frames: ${slow} at 12 vs ${fast} at 48`);
   const before = await stats(a);
   b.webContents.send('beat-state', { enabled: true, drive: 2 });
   await delay(400);

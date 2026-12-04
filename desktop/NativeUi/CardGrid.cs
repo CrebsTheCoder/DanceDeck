@@ -47,6 +47,11 @@ internal sealed class CardGrid : IDisposable
     }
 
     internal void StartAnimation() { if (active) timer.Start(); }
+    internal void AdvanceAnimationsForTest()
+    {
+        long now = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
+        foreach (var card in cards.Values) card.Preview?.Advance(card.Image, now);
+    }
 
     internal void SetItems(IReadOnlyList<CardItem> value, bool reset = false)
     {
