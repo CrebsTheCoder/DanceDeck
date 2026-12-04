@@ -393,6 +393,21 @@ impl Desktop {
                 self.library.save()?;
                 Ok(json!(enabled))
             }
+            "workshop-nsfw-get" => Ok(json!(self.library.settings["workshopShowNsfw"] == true)),
+            "workshop-nsfw-set" => {
+                let enabled = args[0]
+                    .as_bool()
+                    .context("Invalid Workshop content setting.")?;
+                let previous = std::mem::replace(
+                    &mut self.library.settings["workshopShowNsfw"],
+                    json!(enabled),
+                );
+                if let Err(error) = self.library.save() {
+                    self.library.settings["workshopShowNsfw"] = previous;
+                    return Err(error);
+                }
+                Ok(json!(enabled))
+            }
             "startup-get" | "startup-set" => {
                 let script = self.app.join("startup-task.ps1");
                 let value = if channel == "startup-get" {

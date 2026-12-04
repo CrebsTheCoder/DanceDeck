@@ -6,6 +6,17 @@ use url::{Url, form_urlencoded};
 
 static ITEMS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"sharedfiles/filedetails/\?id=([0-9]+)").unwrap());
+static EXPLICIT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?ix)(?:^|[^\p{L}\p{N}])(?:
+            18\s*[+＋]
+            |(?:nsfw|n[\s._-]s[\s._-]f[\s._-]w|r[\s._-]?18|18[\s._-]+plus|boobs?|boobies
+            |porn(?:o|ography)?|hentai|nudes?|nudity|xxx|adult[\s._-]+only
+            |(?:adult|mature|sexual)[\s._-]+content)(?:$|[^\p{L}\p{N}])
+        )",
+    )
+    .unwrap()
+});
 static TOTALS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
     [
         r#""total_count"\s*:\s*([0-9]+)"#,
@@ -14,6 +25,24 @@ static TOTALS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
     ]
     .map(|pattern| Regex::new(pattern).unwrap())
 });
+
+pub fn is_explicit(item: &Value) -> bool {
+    item["title"]
+        .as_str()
+        .is_some_and(|title| EXPLICIT.is_match(title))
+        || item["tags"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|tag| tag.as_str().or_else(|| tag["tag"].as_str()))
+            .any(|tag| {
+                let tag = tag.trim();
+                EXPLICIT.is_match(tag)
+                    || ["adult", "mature", "sex", "sexual"]
+                        .iter()
+                        .any(|label| tag.eq_ignore_ascii_case(label))
+            })
+}
 
 pub fn parse_page(html: &str) -> Value {
     let html = html.replace(r"\/", "/").replace(r#"\""#, "\"");
@@ -32,6 +61,10 @@ pub fn parse_page(html: &str) -> Value {
 }
 
 pub fn details(ids: &[Value]) -> Result<Vec<Value>> {
+    fetch_details(ids, |_| true)
+}
+
+fn fetch_details(ids: &[Value], include: impl Fn(&Value) -> bool) -> Result<Vec<Value>> {
     let mut body = form_urlencoded::Serializer::new(String::new());
     body.append_pair("itemcount", &ids.len().to_string());
     for (index, id) in ids.iter().enumerate() {
@@ -63,7 +96,7 @@ pub fn details(ids: &[Value]) -> Result<Vec<Value>> {
             let app = item["consumer_app_id"]
                 .as_u64()
                 .or_else(|| item["consumer_app_id"].as_str()?.parse().ok());
-            if item["result"] != 1 || app != Some(3474900) {
+            if item["result"] != 1 || app != Some(3474900) || !include(item) {
                 return None;
             }
             let id = item["publishedfileid"]
@@ -122,16 +155,54 @@ pub fn browse(options: &Value) -> Result<Value> {
         );
         Vec::new()
     } else {
-        details(ids)?
+        let show_nsfw = options["showNsfw"] == true;
+        fetch_details(ids, |item| show_nsfw || !is_explicit(item))?
     };
     let total = parsed["total"].as_u64();
-    let has_more = total.map_or(ids.len() >= 30, |total| page * 30.0 < total as f64);
+    let has_more =
+        page < 10_000.0 && total.map_or(ids.len() >= 30, |total| page * 30.0 < total as f64);
     Ok(json!({"items":items,"page":page,"total":total,"hasMore":has_more}))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_explicit_titles_and_steam_tags() {
+        for title in [
+            "Dance_NSFW.gif",
+            "Dancer (18+)",
+            "18 + Only",
+            "Boobs Dance",
+            "[R-18]",
+            "N.S.F.W.",
+        ] {
+            assert!(is_explicit(&json!({"title": title})), "{title}");
+        }
+        for tags in [
+            json!([{"tag":"BoObS"}]),
+            json!(["adult"]),
+            json!([{"tag":"Mature Content"}]),
+        ] {
+            assert!(
+                is_explicit(&json!({"title":"Dance", "tags":tags})),
+                "{tags}"
+            );
+        }
+        for title in [
+            "Nudeville",
+            "2018+ remixes",
+            "Adult Swim",
+            "Nsfwless",
+            "Dance 18",
+        ] {
+            assert!(
+                !is_explicit(&json!({"title":title, "tags":[{"tag":"Hip Hop"}, null]})),
+                "{title}"
+            );
+        }
+    }
 
     #[test]
     fn parses_escaped_links_deduplicates_and_preserves_order() {

@@ -32,7 +32,8 @@ for (let i = 4; i < 18; i++) fs.copyFileSync(fixture, path.join(folder, `preview
 fs.writeFileSync(path.join(temporary, 'settings.json'), JSON.stringify({ folders:[folder],beatSyncEnabled:false,beatMotion:{curve:'hero',intensity:.85,offset:0} }));
 const workshop = path.join(temporary, 'workshop.json');
 fs.writeFileSync(workshop, JSON.stringify(Array.from({ length: 120 }, (_, i) => ({
-  id: String(i + 1), title: `Workshop item ${i + 1}`, subscribers: 42,
+  id: String(i + 1), title: i <= 30 && i % 2 === 0 ? `Workshop item ${i + 1} [18+]` : `Workshop item ${i + 1}`,
+  tags: i <= 31 && i % 2 === 1 ? [{ tag: 'NSFW' }] : [], subscribers: 42,
   preview: pathToFileURL(path.join(folder, 'preview-01.gif')).href,
 }))));
 const report = path.join(temporary, 'self-test.json');
@@ -48,6 +49,17 @@ assert.equal(summary.libraryItems, 18);
 assert.ok(summary.local >= 6);
 assert.ok(summary.workshop >= 6);
 const settings = JSON.parse(fs.readFileSync(path.join(temporary,'settings.json')));
+const workshopPages = Object.entries(settings.workshopCache)
+  .filter(([key]) => key.startsWith('filtered:')).map(([, entry]) => entry.result);
+const firstPage = workshopPages.find(page => page.page === 1);
+assert.deepEqual(firstPage.items, []);
+assert.equal(firstPage.hasMore, true);
+const secondPage = workshopPages.find(page => page.page === 2);
+assert.deepEqual(secondPage.items.map(item => item.id), Array.from({ length: 28 }, (_, i) => String(i + 33)));
+const unfilteredPage = Object.entries(settings.workshopCache)
+  .find(([key, entry]) => key.startsWith('unfiltered:') && entry.result.page === 1)[1].result;
+assert.deepEqual(unfilteredPage.items.map(item => item.id), Array.from({ length: 30 }, (_, i) => String(i + 1)));
+assert.equal(settings.workshopShowNsfw, false);
 assert.equal(settings.stage.length,2); assert.equal(settings.stage[0].animationSync,true); assert.equal(settings.stage[0].opacity,.7);
 assert.deepEqual(settings.beatMotion,{curve:'auto',intensity:.85,offset:0});
 assert.equal(settings.autoCurveMigration,true);

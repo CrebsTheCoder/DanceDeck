@@ -28,6 +28,7 @@ internal sealed partial class LibraryWindow : NativeWindow
     readonly StackPanel workshopActions = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
     readonly StackPanel libraryActions = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
     readonly CheckBox startup = new(), beat = new(), hideUpdatePrompt = new() { Content = "Turn off startup update prompts" };
+    readonly CheckBox showWorkshopNsfw = new() { IsEnabled = false };
     readonly TextBlock beatStatus = Label("Match movement to system audio", 10);
     readonly ComboBox curve = new() { ItemsSource = new[] { "Auto - follows the music", "Hero - smooth rise & fall", "Bullet - burst & slow motion", "Jump Cut - hit & hold" } };
     readonly Slider intensity = new() { Minimum = 0, Maximum = 100, TickFrequency = 1, IsSnapToTickEnabled = true };
@@ -53,6 +54,7 @@ internal sealed partial class LibraryWindow : NativeWindow
     int feed, loadingPage;
     readonly HashSet<int> requestedPages = [];
     bool hidden, started, settingOptions, workshopError, libraryBusy;
+    bool workshopShowNsfw;
     bool downloadNoticesDismissed;
     int progressPhase;
     bool CompactCards => Host.Testing;
@@ -232,6 +234,7 @@ internal sealed partial class LibraryWindow : NativeWindow
         description.Foreground = Brush.Parse("#625D56");
         var panel = new StackPanel { Spacing = 14 };
         panel.Children.Add(SettingsSection(SwitchRow("Run on startup", "Start quietly in the tray", startup), 14));
+        panel.Children.Add(SettingsSection(SwitchRow("Show NSFW Workshop items", "Include items with adult titles or tags", showWorkshopNsfw), 14));
         panel.Children.Add(SettingsSection(SwitchRow("Beat Sync", beatStatus, beat), 14));
         var beatPanel = new StackPanel { Spacing = 10, Children = {
             Label("SPEED CURVE", 10, true), curve, description, SliderRow("INTENSITY", intensity, "%"),
@@ -253,6 +256,16 @@ internal sealed partial class LibraryWindow : NativeWindow
         panel.Children.Add(unlock); panel.Children.Add(clear);
         startup.IsEnabled = beat.IsEnabled = OperatingSystem.IsWindows();
         startup.IsCheckedChanged += async (_, _) => { if (!settingOptions) await Run(async () => { await Call("startup-set", startup.IsChecked == true); }); };
+        showWorkshopNsfw.IsCheckedChanged += async (_, _) => {
+            if (!showWorkshopNsfw.IsEnabled) return;
+            showWorkshopNsfw.IsEnabled = false;
+            try {
+                await Run(async () => ApplyWorkshopPreference((await Call("workshop-nsfw-set", showWorkshopNsfw.IsChecked == true)).ValueKind == JsonValueKind.True));
+            } finally {
+                showWorkshopNsfw.IsChecked = workshopShowNsfw;
+                showWorkshopNsfw.IsEnabled = true;
+            }
+        };
         beat.IsCheckedChanged += async (_, _) => { if (!settingOptions) await Run(async () => {
             Host.SetAudio(beat.IsChecked == true, Id); await Call("beat-enabled-set", beat.IsChecked == true);
         }); };
@@ -358,6 +371,13 @@ internal sealed partial class LibraryWindow : NativeWindow
         } finally { settingOptions = false; }
     }
 
+    void ApplyWorkshopPreference(bool showNsfw)
+    {
+        if (workshopShowNsfw == showNsfw) return;
+        workshopShowNsfw = showNsfw;
+        if (tab == "workshop") _ = StartWorkshop();
+    }
+
     internal override void Load()
     {
         if (started) return;
@@ -366,6 +386,14 @@ internal sealed partial class LibraryWindow : NativeWindow
         reloadTimer.Start();
         _ = ReloadLibrary();
         _ = Run(ReadSettings);
+        _ = Run(async () => {
+            try {
+                ApplyWorkshopPreference((await Call("workshop-nsfw-get")).ValueKind == JsonValueKind.True);
+            } finally {
+                showWorkshopNsfw.IsChecked = workshopShowNsfw;
+                showWorkshopNsfw.IsEnabled = true;
+            }
+        });
         if (!Host.Testing && IsVisible) _ = CheckUpdates(true);
     }
 
@@ -397,7 +425,8 @@ internal sealed partial class LibraryWindow : NativeWindow
             }
             case "workshop-updated":
                 var options = value.Value("options");
-                if (tab == "workshop" && options.Text("query") == Query && options.Text("sort") == Sort && requestedPages.Contains(options.Int("page")))
+                if (tab == "workshop" && options.Flag("showNsfw") == workshopShowNsfw &&
+                    options.Text("query") == Query && options.Text("sort") == Sort && requestedPages.Contains(options.Int("page")))
                     ApplyWorkshopPage(options.Int("page"), value.Value("result"));
                 break;
             case "media-tool-progress": ShowToolProgress(value); break;
@@ -590,15 +619,18 @@ internal sealed partial class LibraryWindow : NativeWindow
         if (workshop.Count > 0 && !workshop.Values.Last().Flag("hasMore")) return;
         int page = workshop.Count == 0 ? 1 : workshop.Keys.Last() + 1;
         int generation = feed;
-        loadingPage = page;
-        requestedPages.Add(page);
         string query = Query, order = Sort;
         try {
             if (page == 1) SetWorkshopStatus("Loading Workshop…", loading: true);
-            JsonElement result = await Call("workshop-search", new { query, page, sort = order });
-            if (feed == generation && tab == "workshop" && query == Query && order == Sort) {
+            while (!hidden) {
+                loadingPage = page;
+                requestedPages.Add(page);
+                JsonElement result = await Call("workshop-search", new { query, page, sort = order, showNsfw = workshopShowNsfw });
+                if (feed != generation || tab != "workshop" || query != Query || order != Sort) return;
                 if (!workshop.ContainsKey(page)) ApplyWorkshopPage(page, result);
-                SetWorkshopStatus(workshop.Values.SelectMany(p => p.Value("items").Items()).Any() ? "" : "No Workshop items found.");
+                var current = workshop[page];
+                if (current.Value("items").Items().Any() || !current.Flag("hasMore")) break;
+                page++;
             }
         } catch (Exception error) { if (feed == generation && tab == "workshop") { workshopError = true; SetWorkshopStatus(error.Message); retryWorkshop.IsVisible = true; } }
         finally { if (feed == generation) loadingPage = 0; }
@@ -607,7 +639,12 @@ internal sealed partial class LibraryWindow : NativeWindow
     void ApplyWorkshopPage(int page, JsonElement result)
     {
         workshop[page] = result.Clone();
-        cards.SetItems(workshop.Values.SelectMany(item => item.Value("items").Items()).Select(item => ReadCard(item, true)).DistinctBy(item => item.Id).ToArray());
+        var visible = workshop.Values.SelectMany(item => item.Value("items").Items()).Select(item => ReadCard(item, true)).DistinctBy(item => item.Id).ToArray();
+        cards.SetItems(visible);
+        if (!workshopError) {
+            bool searching = visible.Length == 0 && workshop.Values.Last().Flag("hasMore");
+            SetWorkshopStatus(visible.Length > 0 ? "" : searching ? "Loading Workshop…" : "No Workshop items found.", loading: searching);
+        }
     }
 
     async Task ImportFiles()

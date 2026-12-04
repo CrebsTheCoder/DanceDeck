@@ -50,15 +50,22 @@ impl Desktop {
         } else {
             json!(page)
         };
-        let options = json!({"query":query,"page":page,"sort":sort});
-        let key = options.to_string();
-        let cached = self.library.settings["workshopCache"][&key]["result"].clone();
-        if !cached.is_null() {
+        let show_nsfw =
+            source["showNsfw"] == true && self.library.settings["workshopShowNsfw"] == true;
+        let mut options = json!({"query":query,"page":page,"sort":sort});
+        // Older cache entries lack the Steam tags needed to verify their results.
+        let mode = if show_nsfw { "unfiltered" } else { "filtered" };
+        let key = format!("{mode}:{options}");
+        options["showNsfw"] = json!(show_nsfw);
+        let cache = &self.library.settings["workshopCache"][&key]["result"];
+        let needs_result = cache.is_null();
+        if !needs_result {
+            let cached = cache.clone();
             self.ui.result(&request, Ok(cached));
         }
         let begin = !self.workshop_queries.contains_key(&key);
         let waiting = self.workshop_queries.entry(key.clone()).or_default();
-        if self.library.settings["workshopCache"][&key]["result"].is_null() {
+        if needs_result {
             waiting.push(request);
         }
         if !begin {
@@ -77,6 +84,7 @@ impl Desktop {
                         .into_iter()
                         .skip((page - 1) * 30)
                         .take(30)
+                        .filter(|item| show_nsfw || !workshop::is_explicit(item))
                         .collect::<Vec<_>>();
                     return Ok(
                         json!({"items":items,"page":page,"total":total,"hasMore":page*30<total}),

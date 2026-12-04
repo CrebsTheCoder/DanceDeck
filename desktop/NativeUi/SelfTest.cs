@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
+using Avalonia.LogicalTree;
 using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
 
@@ -138,6 +139,19 @@ internal sealed partial class DesktopHost
                 }
                 File.WriteAllText(report, JsonSerializer.Serialize(new { ok = true, local, workshop }));
                 return;
+            }
+            if (Environment.GetEnvironmentVariable("DANCEDECK_WORKSHOP_FIXTURE") != null) {
+                var settings = ((Panel)window.Content!).Children.OfType<Popup>().Single();
+                var nsfw = settings.Child!.GetLogicalDescendants().OfType<CheckBox>()
+                    .Single(box => AutomationProperties.GetName(box) == "Show NSFW Workshop items");
+                bool ShowsItem(string title) => window.TestGrid.View.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == title);
+                await WaitFor(() => nsfw.IsEnabled, "The Workshop setting did not load.");
+                if (nsfw.IsChecked == true || ShowsItem("Workshop item 1 [18+]"))
+                    throw new InvalidOperationException("Workshop must hide NSFW items by default.");
+                nsfw.IsChecked = true;
+                await WaitFor(() => ShowsItem("Workshop item 1 [18+]"), "Enabling the Workshop setting did not reload explicit items.");
+                nsfw.IsChecked = false;
+                await WaitFor(() => ShowsItem("Workshop item 33") && !ShowsItem("Workshop item 1 [18+]"), "Disabling the Workshop setting did not restore filtered results.");
             }
             window.TestGrid.View.Offset = new Vector(0, 1400);
             await Task.Delay(300);
