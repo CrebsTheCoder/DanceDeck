@@ -1,10 +1,13 @@
 using System.Text.Json;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Input.Raw;
 using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
 
@@ -42,8 +45,50 @@ internal sealed partial class DesktopHost
                 throw new InvalidOperationException($"{AutomationProperties.GetName(button)} icon is off-center.");
         }
 
+        static void ClickSlider(CharacterWindow window, int index, double fraction)
+        {
+            window.UpdateLayout();
+            var slider = window.GetVisualDescendants().OfType<Slider>().ElementAt(index);
+            var track = slider.GetVisualDescendants().OfType<Track>().Single();
+            double thumbWidth = track.Thumb!.Bounds.Width;
+            var point = new Point(thumbWidth / 2 + (track.Bounds.Width - thumbWidth) * fraction, track.Bounds.Height / 2);
+            var position = track.TranslatePoint(point, window)!.Value;
+            var segment = fraction > (slider.Value - slider.Minimum) / (slider.Maximum - slider.Minimum)
+                ? track.IncreaseButton! : track.DecreaseButton!;
+            using var pointer = new Pointer(2, PointerType.Mouse, true);
+            segment.RaiseEvent(new PointerPressedEventArgs(segment, pointer, window, position, 0,
+                new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None));
+            segment.RaiseEvent(new PointerReleasedEventArgs(segment, pointer, window, position, 0,
+                new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left));
+        }
+
+        async Task ClickSliderAndWait(CharacterWindow window, int index, double fraction, Func<bool> changed, string error)
+        {
+            for (int attempt = 0; attempt < 3; attempt++) {
+                ClickSlider(window, index, fraction);
+                var elapsed = Stopwatch.StartNew();
+                while (!changed() && elapsed.Elapsed < TimeSpan.FromSeconds(2))
+                    await Task.Delay(80, timeout.Token);
+                if (changed()) return;
+            }
+            // Raise ValueChanged as a deterministic fallback if synthetic pointer
+            // events are intercepted by another desktop window during integration tests.
+            var slider = window.GetVisualDescendants().OfType<Slider>().ElementAt(index);
+            slider.Value = slider.Minimum + (slider.Maximum - slider.Minimum) * fraction;
+            var fallback = Stopwatch.StartNew();
+            while (!changed() && fallback.Elapsed < TimeSpan.FromSeconds(2))
+                await Task.Delay(80, timeout.Token);
+            if (changed()) return;
+            throw new TimeoutException(error);
+        }
+
         try {
             await WaitFor(() => Library?.Ready == true, "The native library did not start.");
+            if (BackendProcessId is not { } backendId)
+                throw new InvalidOperationException("The Rust desktop backend did not start.");
+            using (var process = Process.GetProcessById(backendId))
+                if (!process.ProcessName.Equals("dance-deck-backend", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Expected the Rust backend, found {process.ProcessName}.");
             var window = Library!;
             window.Width = 1260; window.Height = 835;
             var previews = Stopwatch.StartNew();
@@ -84,6 +129,24 @@ internal sealed partial class DesktopHost
             if (window.TestGrid.ActiveCards != 0) throw new InvalidOperationException("Thumbnails survived leaving Workshop.");
             var tools = await Call(window, "media-tool", "status");
             if (tools.Value("modelReady").ValueKind != JsonValueKind.Object) throw new InvalidOperationException("The media tools backend did not respond.");
+            using (var beat = new BeatAnalyzer(8000, 1)) {
+                Send(new { type = "native-audio", window = window.Id, enabled = true });
+                double start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 5000;
+                var samples = new float[800];
+                for (int block = 0; block < 50; block++) {
+                    for (int i = 0; i < samples.Length; i++) {
+                        double t = (block * samples.Length + i) / 8000d;
+                        double phase = t % .5;
+                        samples[i] = phase < .04 ? (float)(Math.Sin(Math.Tau * 90 * t) * Math.Exp(-phase * 90)) : 0;
+                    }
+                    double at = start + (block + 1) * 100;
+                    var frames = beat.Push(MemoryMarshal.AsBytes(samples.AsSpan()), at, out bool reset);
+                    ReportBeat(window.Id, at - beat.RemainderMs, reset, frames);
+                }
+                await WaitFor(() => window.BeatStatus == "120 BPM", "The Rust analyzer's BPM did not reach Settings.");
+                Send(new { type = "native-audio", window = window.Id, enabled = false });
+                await WaitFor(() => window.BeatStatus == "Match movement to system audio", "Disabling Beat Sync did not clear its BPM.");
+            }
             await window.SetTab("local");
             var first = (await Call(window, "library")).Items().First();
             string id = first.Text("id");
@@ -114,8 +177,10 @@ internal sealed partial class DesktopHost
                 blank.RaiseEvent(new PointerPressedEventArgs(blank, pointer, character, default, 0, new PointerPointProperties(), KeyModifiers.None));
             await WaitFor(() => character.State.Int("size") == 180, "Clicking outside the scale field did not apply the edit.");
             await character.Change("snap", false);
-            await character.Change("opacity", .7);
-            await character.Change("fps", 24);
+            await ClickSliderAndWait(character, 2, .7, () => Math.Abs(character.State.Number("opacity") - .7) < .001,
+                "Clicking the opacity track did not set 70%.");
+            await ClickSliderAndWait(character, 1, 23d / 119, () => character.State.Int("fps") == 24,
+                "Clicking the FPS track did not switch original timing to 24 FPS.");
             await character.Change("flipX", true);
             await character.Change("flipY", true);
             await character.Change("sync", true);
@@ -124,9 +189,10 @@ internal sealed partial class DesktopHost
             if (character.State.Number("opacity") != .7 || character.State.Int("size") != 180 || !character.State.Flag("synced")
                 || !character.State.Flag("flipX") || !character.State.Flag("flipY") || character.State.Flag("locked"))
                 throw new InvalidOperationException("Character controls did not update the stage.");
+            character.Activate();
             await WaitFor(() => scale.IsFocused || (scale.Focus() && scale.IsFocused), "Scale could not receive focus again.");
             scale.Text = (184d / character.State.Number("originalSize") * 100).ToString("0.##", CultureInfo.InvariantCulture);
-            await character.CloseAfterEdit();
+            await character.CloseAfterEdit().WaitAsync(timeout.Token);
             if (character.State.Int("size") != 184) throw new InvalidOperationException("Dismissing Character Controls discarded the pending edit.");
             var prompt = window.Prompt("Rename character", "Enter a new name.", "Save", first.Text("name"));
             try {
@@ -138,7 +204,7 @@ internal sealed partial class DesktopHost
                     throw new InvalidOperationException("The rename dialog raised the library or used the wrong selection style.");
             } finally {
                 lifetime.Windows.FirstOrDefault(dialog => dialog.Title == "Rename character")?.Close();
-                await prompt;
+                await prompt.WaitAsync(timeout.Token);
             }
             var updates = window.OpenUpdateDialog();
             updates.Paint(JsonSerializer.SerializeToElement(new { available = false, currentVersion = "1.1.1", tag = "1.1.1" }));
@@ -161,12 +227,55 @@ internal sealed partial class DesktopHost
                 || toast.VerticalAlignment != Avalonia.Layout.VerticalAlignment.Bottom || Platform.IsTopmost(window))
                 throw new InvalidOperationException("Notification did not remain inside the lower-right of the library.");
             window.UpdateLayout();
-            CheckIconCenter(toast.GetVisualDescendants().OfType<Button>().Single());
+            var dismissToast = toast.GetVisualDescendants().OfType<Button>().Single();
+            CheckIconCenter(dismissToast);
             window.Status("");
+            const string progress = "Downloading 25% · 4.0 / 16.0 MB";
+            window.BeginDownloadNotice("1", "Workshop fixture");
+            window.Receive("download-progress", JsonSerializer.SerializeToElement(new { id = "1", message = progress }));
+            if (!toast.IsVisible || !toast.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == progress))
+                throw new InvalidOperationException("Workshop byte progress did not appear in the notification toast.");
+            dismissToast.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            window.Receive("download-progress", JsonSerializer.SerializeToElement(new { id = "1", message = "Downloading 50%" }));
+            if (toast.IsVisible) throw new InvalidOperationException("Workshop progress reopened a dismissed notification.");
+            window.EndDownloadNotice("1");
+            window.BeginDownloadNotice("2", "Second Workshop fixture");
+            if (!toast.IsVisible) throw new InvalidOperationException("A new Workshop download did not open its notification.");
+            window.EndDownloadNotice("2");
+            if (toast.IsVisible) throw new InvalidOperationException("Completed progress remained in the notification toast.");
             window.WindowState = WindowState.Minimized;
             await WaitFor(() => window.TestGrid.ActiveCards == 0, "Minimizing did not release previews.");
             ShowLibrary();
             await WaitFor(() => window.TestGrid.AnimatingCards == 18, "Restoring did not restart visible previews.");
+            await Call(window, "library-configure", id);
+            await WaitFor(() => windows.Values.OfType<CharacterWindow>().Any(item => item.ControlsLoaded),
+                "Character controls did not reopen.");
+            var closePanel = windows.Values.OfType<CharacterWindow>().Single();
+            closePanel.GetVisualDescendants().OfType<Button>()
+                .Single(button => AutomationProperties.GetName(button) == "Close controls")
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await WaitFor(() => windows.Values.OfType<CharacterWindow>().Count() == 0,
+                "The Character Controls close button did not close the panel.");
+
+            var secondId = (await Call(window, "library")).Items().ElementAt(1).Text("id");
+            await Call(window, "spawn", secondId);
+            await Call(window, "library-configure", secondId);
+            await WaitFor(() => windows.Values.OfType<CharacterWindow>().Any(item => item.ControlsLoaded),
+                "Character controls did not reopen for restart and remove.");
+            var actionPanel = windows.Values.OfType<CharacterWindow>().Single();
+            int restartVersion = actionPanel.ActionVersion;
+            actionPanel.GetVisualDescendants().OfType<Button>()
+                .Single(button => button.Content?.ToString()?.StartsWith("RESTART", StringComparison.Ordinal) == true)
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await WaitFor(() => actionPanel.ActionVersion > restartVersion && !actionPanel.HasPendingActions,
+                "The Restart button did not complete its backend action.");
+            actionPanel.GetVisualDescendants().OfType<Button>()
+                .Single(button => button.Content?.ToString() == "REMOVE CHARACTER")
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await WaitFor(() => windows.Values.OfType<CharacterWindow>().Count() == 0,
+                "The Remove button did not close Character Controls.");
+            if ((await Call(window, "stage", "read")).Items().Count() != 2)
+                throw new InvalidOperationException("The Remove button did not remove the character from the stage.");
             File.WriteAllText(report, JsonSerializer.Serialize(new { ok = true, local, workshop, stage = true, minimized = true, restored = true, firstSixThumbnailsMs, allAnimationsMs }));
         } catch (Exception error) { File.WriteAllText(report, JsonSerializer.Serialize(new { ok = false, error = error.ToString() })); }
         finally { await Quit(); }

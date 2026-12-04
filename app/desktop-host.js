@@ -1,5 +1,6 @@
 // JSON message bridge between the Avalonia host and Node services.
 const { EventEmitter } = require('node:events');
+const path = require('node:path');
 const readline = require('node:readline');
 const windows = new Map(), pending = new Map(), handlers = new Map();
 let next = 0, readyResolve, initialized = false;
@@ -22,12 +23,14 @@ readline.createInterface({ input: process.stdin }).on('line', async line => {
       if (!w || w.isControls) return;
       const event = { sender: w.webContents };
       const report = value => ipcMain.emit('beat-update', event, value);
+      audio?.dispose();
       if (m.enabled) {
         const { NativeBeatInput } = require('./native-beat-input');
         audio = new NativeBeatInput(report, () => handlers.get('beat-settings-get')(event));
+        report({ enabled: true, ...handlers.get('beat-settings-get')(event) });
       } else { audio = null; report({ enabled: false, ...handlers.get('beat-settings-get')(event) }); }
     }
-    if (m.type === 'native-pcm') audio?.push(m);
+    if (m.type === 'native-beat') audio?.push(m);
     if (m.type === 'window') {
       const w = windows.get(m.window); if (!w) return;
       if (m.state) Object.assign(w, m.state);

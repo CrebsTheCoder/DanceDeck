@@ -35,12 +35,20 @@ let refresh;
     send(); await delay(80);
     let low = Infinity, high = 0, previous = -Infinity, first, last;
     for (let i = 0; i < 45; i++) {
-      const start = Date.now(), a = await stats(actors[0]), b = await stats(actors[1]), independent = await stats(actors[2]), end = Date.now();
+      const start = Date.now();
+      const group = Promise.all(actors.slice(0, 2).map(stats));
+      const independentStats = stats(actors[2]);
+      const [a, b] = await group, groupEnd = Date.now();
+      const independent = await independentStats, end = Date.now();
       // Stats can observe the previous render tick; compare its possible window.
       const expected = [];
       for (let t = start - 40; t <= end + 5; t++) expected.push(BeatMotion.rate(beat, t));
       assert.ok(independent.rate >= Math.min(...expected) - .02 && independent.rate <= Math.max(...expected) + .02, JSON.stringify({ curve, independent, expected: [Math.min(...expected), Math.max(...expected)] }));
-      assert.ok(Math.abs(a.clock - b.clock) < 3, 'shared transport drifted');
+      // The renderer can advance the shared clock between the two replies.
+      // At most 3.5 times the group frame rate can elapse in that interval.
+      const maxAdvance = (groupEnd - start + 2) / 1000 * actors[0].nativeFPS * 3.5;
+      assert.ok(a.shared && b.shared, 'both actors must use the shared transport');
+      assert.ok(Math.abs(a.clock - b.clock) <= maxAdvance, 'shared transport drifted');
       assert.ok(a.clock >= previous, 'curve change rewound the group'); previous = a.clock;
       low = Math.min(low, independent.rate); high = Math.max(high, independent.rate);
       first ??= independent; last = independent; await delay(17);

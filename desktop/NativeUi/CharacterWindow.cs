@@ -15,8 +15,8 @@ internal sealed class CharacterWindow : NativeWindow
     readonly TextBlock name = Label("Character", 18, true), format = Label("ANIMATION / INDEPENDENT", 10, true);
     readonly TextBlock status = Label("", 10), alignHint = Label("Add another character to align with.", 11);
     readonly Slider size = new() { Minimum = 1, Maximum = 5000, Value = 100 },
-        fps = new() { Minimum = 1, Maximum = 120, Value = 30 },
-        opacity = new() { Minimum = 0, Maximum = 100, Value = 100 };
+        fps = new() { Minimum = 1, Maximum = 120, Value = 30, TickFrequency = 1, IsSnapToTickEnabled = true },
+        opacity = new() { Minimum = 0, Maximum = 100, Value = 100, TickFrequency = 1, IsSnapToTickEnabled = true };
     readonly CheckBox original = new(), locked = new(), synced = new(), flipX = new(), flipY = new(), snap = new();
     readonly ComboBox target = new() { PlaceholderText = "Choose a character", HorizontalAlignment = HorizontalAlignment.Stretch };
     readonly StackPanel alignment = new() { Spacing = 7 };
@@ -24,11 +24,15 @@ internal sealed class CharacterWindow : NativeWindow
     JsonElement state;
     TextBox? activeNumber;
     Action? commitNumber;
-    Task numericChange = Task.CompletedTask;
+    readonly Dictionary<string, double> queuedSliderValues = [];
+    Task sliderFlush = Task.CompletedTask;
     bool painting, dismissing;
+    bool flushingSliders;
     int actionVersion, pendingActions;
     internal bool ControlsLoaded { get; private set; }
     internal JsonElement State => state;
+    internal int ActionVersion => actionVersion;
+    internal bool HasPendingActions => pendingActions > 0;
 
     public CharacterWindow(DesktopHost host, int id, JsonElement options) : base(host, id, options, false)
     {
@@ -38,7 +42,6 @@ internal sealed class CharacterWindow : NativeWindow
             slider.BorderThickness = new Thickness(2); slider.Height = 28;
             slider.Cursor = new Cursor(StandardCursorType.SizeWestEast);
         }
-        fps.IsSnapToTickEnabled = opacity.IsSnapToTickEnabled = true;
         DeckDesign.StyleField(target);
         target.FontSize = 12; target.MinHeight = 36; target.Padding = new Thickness(11, 5);
         foreach (var checkBox in new[] { original, locked, synced, flipX, flipY, snap }) {
@@ -161,11 +164,12 @@ internal sealed class CharacterWindow : NativeWindow
             Child = new ScrollViewer { Content = body, VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Hidden },
         };
 
-        size.ValueChanged += (_, _) => { if (!painting) numericChange = Change("size", size.Value); };
-        fps.ValueChanged += (_, _) => { if (!painting) numericChange = Change("fps", original.IsChecked == true ? 0 : fps.Value); };
-        opacity.ValueChanged += (_, _) => { if (!painting) numericChange = Change("opacity", opacity.Value / 100); };
+        size.ValueChanged += (_, _) => { if (!painting) QueueSliderChange("size", size.Value); };
+        fps.ValueChanged += (_, _) => { if (!painting) QueueSliderChange("fps", fps.Value); };
+        opacity.ValueChanged += (_, _) => { if (!painting) QueueSliderChange("opacity", opacity.Value / 100); };
+        foreach (var slider in new[] { size, fps, opacity })
+            slider.PointerReleased += (_, _) => _ = FlushSliderChanges();
         original.IsCheckedChanged += async (_, _) => {
-            fps.IsEnabled = original.IsChecked != true && state.ValueKind == JsonValueKind.Object && !state.Flag("synced");
             if (!painting) await Change("fps", original.IsChecked == true ? 0 : fps.Value);
         };
         foreach (var (control, key) in new (CheckBox, string)[] {
@@ -192,7 +196,7 @@ internal sealed class CharacterWindow : NativeWindow
         if (dismissing) return;
         dismissing = true;
         commitNumber?.Invoke();
-        await numericChange;
+        await FlushSliderChanges();
         if (IsVisible) Close();
     }
 
@@ -317,7 +321,6 @@ internal sealed class CharacterWindow : NativeWindow
             size.Value = Math.Clamp(scale, size.Minimum, size.Maximum);
             int rate = value.Int("fps");
             fps.Value = rate > 0 ? rate : 30;
-            fps.IsEnabled = rate > 0;
             opacity.Value = Math.Clamp(value.Number("opacity", 1) * 100, 0, 100);
             original.IsChecked = rate == 0; original.IsEnabled = !value.Flag("synced");
             locked.IsChecked = value.Flag("locked"); locked.IsEnabled = value.Flag("active");
@@ -339,7 +342,44 @@ internal sealed class CharacterWindow : NativeWindow
         } finally { painting = false; }
     }
 
+    void QueueSliderChange(string action, double value)
+    {
+        queuedSliderValues[action] = value;
+        _ = FlushSliderChanges();
+    }
+
+    async Task FlushSliderChanges()
+    {
+        if (flushingSliders) {
+            await sliderFlush;
+            return;
+        }
+        flushingSliders = true;
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        sliderFlush = completion.Task;
+        try {
+            while (queuedSliderValues.Count > 0) {
+                var (action, value) = queuedSliderValues.First();
+                queuedSliderValues.Remove(action);
+                await SendChange(action, value);
+            }
+        } finally {
+            flushingSliders = false;
+            completion.TrySetResult();
+        }
+    }
+
     internal async Task Change(string action, object? value)
+    {
+        if ((action is "size" or "fps" or "opacity") && value is double sliderValue) {
+            QueueSliderChange(action, sliderValue);
+            return;
+        }
+        await FlushSliderChanges();
+        await SendChange(action, value);
+    }
+
+    async Task SendChange(string action, object? value)
     {
         if (painting) return;
         int version = ++actionVersion;

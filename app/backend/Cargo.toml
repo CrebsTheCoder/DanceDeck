@@ -1,0 +1,25 @@
+[package]
+name = "dance-deck-backend"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+dunce = "1"
+libloading = "0.8"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+sha2 = "0.10"
+tempfile = "3"
+ureq = { version = "3.5", default-features = false, features = ["native-tls", "json"] }
+unicode-normalization = "0.1"
+url = "2"
+wait-timeout = "0.2"
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[build-dependencies]
+winres = "0.1.12"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation"] }

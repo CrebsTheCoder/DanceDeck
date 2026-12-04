@@ -1,24 +1,23 @@
 {
   "name": "dance-deck",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "description": "Transparent desktop dancers with a bold neubrutalist library",
-  "main": "app/desktop-entry.cjs",
   "scripts": {
     "build": "npm run build:desktop && npm run build:installer",
-    "build:desktop": "node tools/build-desktop.cjs",
+    "build:desktop": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/build-desktop.ps1",
     "build:installer": "powershell -NoProfile -ExecutionPolicy Bypass -File installer/build-installer.ps1",
     "test:desktop": "node tests/desktop-integration.cjs",
+    "test:installer": "powershell -NoProfile -ExecutionPolicy Bypass -File tests/installer-integration.ps1",
     "start": "powershell -NoProfile -Command \"if (!(Test-Path 'build-native/Dance Deck.exe')) { throw 'Run npm run build:desktop first.' }; & './build-native/Dance Deck.exe'\"",
     "check": "node tools/check-js.cjs",
-    "test": "node --test tests/*.test.cjs",
+    "test": "cargo test --workspace --locked && cargo build --release --locked --target-dir target -p dance-deck-backend && node --test tests/*.test.cjs",
     "build:native": "dotnet publish native/DanceDeck.Renderer.csproj -c Release -r win-x64 --self-contained true -o native/publish",
     "test:native": "node native/tests.cjs && node native/alignment-regression.cjs && node native/sync-regression.cjs && node native/beat-motion-regression.cjs && node native/memory-regression.cjs"
   },
-  "dependencies": {
+  "devDependencies": {
     "@ffprobe-installer/win32-x64": "5.1.0",
     "ffmpeg-static": "^5.3.0",
-    "koffi": "^3.3.7",
     "onnxruntime-node": "1.31.1"
   },
   "productName": "Dance Deck",

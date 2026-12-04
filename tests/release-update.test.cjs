@@ -1,6 +1,9 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { checkForUpdate } = require('../app/release-update');
+const { closeRust } = require('../app/rust-services');
+
+test.after(closeRust);
 
 test('compares GitHub release tags numerically against the installed version', async () => {
   const github = async url => {

@@ -18,7 +18,7 @@ internal static class DeckDesign
         Red = Brush.Parse("#FF8972"), Yellow = Brush.Parse("#FFF16B"), Muted = Brush.Parse("#EAE5DB"),
         ActiveTab = Brush.Parse("#FF8C72"), TextSelection = Brush.Parse("#1768C4");
     internal static readonly IBrush Canvas = Checker(Color.Parse("#F5F0E6"), Color.Parse("#F0EBE1"), 18);
-    internal static readonly IBrush Preview = Checker(Color.Parse("#F5F1E9"), Color.Parse("#ECE7DE"), 24);
+    internal static readonly IBrush Preview = Checker(Color.Parse("#F5F1E9"), Color.Parse("#D7CFC1"), 24);
     internal static readonly IBrush Dotted = DottedPaper("#FFFDF7", "#14171717");
     internal static readonly IBrush HeaderDots = DotPattern("#22171717");
     internal static readonly BoxShadows Shadow = BoxShadows.Parse("4 5 0 0 #171717");

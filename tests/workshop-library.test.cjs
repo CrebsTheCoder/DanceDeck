@@ -41,7 +41,7 @@ test('explicit re-download restores path, content, and legacy deletion records',
   const context = vm.createContext({
     settings, downloading: new Map(),
     ipcMain: { handle: (_, fn) => handler = fn },
-    details: async () => [{}], downloadWithSteam: async () => '/pack',
+    details: async () => [{}], callRustWithProgress: async () => '/pack',
     path: { dirname: () => '/' }, save: async () => {},
     scan: async () => [{ id: 'gif', format: 'GIF' }],
     assetInfo: new Map([['gif', { file: '/pack/gif', key: '/pack/gif', legacyIds: ['legacy'] }]]),

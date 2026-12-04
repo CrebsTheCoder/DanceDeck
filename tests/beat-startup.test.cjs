@@ -1,21 +1,25 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-test('the native PCM path tracks a synthetic 120 BPM beat', () => {
-  const { NativeBeatInput } = require('../app/native-beat-input');
+const { NativeBeatInput } = require('../app/native-beat-input');
+
+test('native beat timing uses capture timestamps and resets on a new stream', () => {
   const reports = [];
   const audio = new NativeBeatInput(value => reports.push(value), () => ({ curve: 'auto', intensity: .9, offset: 0 }));
-  const rate = 8000, chunk = 800;
-  for (let position = 0; position < rate * 6; position += chunk) {
-    const pcm = Buffer.alloc(chunk * 4);
-    for (let i = 0; i < chunk; i++) {
-      const time = (position + i) / rate, phase = time % .5;
-      const sample = phase < .035 ? .7 * Math.sin(2 * Math.PI * 90 * time) * Math.exp(-phase * 95) : 0;
-      pcm.writeFloatLE(sample, i * 4);
+  const capturedAt = 100_000;
+  try {
+    for (let block = 0; block < 300; block++) {
+      const frames = [1, 2].map(i => {
+        const hop = block * 2 + i;
+        return { Time: hop / 100, Rms: .01, Bpm: 120, Epoch: .01, Drive: 1, Onset: hop % 50 === 1 ? hop / 100 : -1, Flags: 1 };
+      });
+      audio.push({ at: capturedAt + frames.at(-1).Time * 1000, reset: block === 0, frames });
     }
-    audio.push({ pcm: pcm.toString('base64'), rate, channels: 1 });
-  }
-  const last = reports.at(-1);
-  assert.ok(last.rhythmActive);
-  assert.ok(Math.abs(last.bpm - 120) < 1);
-  assert.ok(Number.isFinite(last.epoch));
+    const last = reports.at(-1);
+    assert.ok(last.rhythmActive);
+    assert.equal(last.bpm, 120);
+    assert.ok(last.epoch >= capturedAt && last.epoch < capturedAt + 6000);
+    assert.ok(Math.abs(((last.epoch - capturedAt + 250) % 500) - 250) <= 20);
+    audio.push({ at: capturedAt + 8010, reset: true, frames: [{ Time: .01, Rms: 0, Bpm: 0, Epoch: .01, Drive: 1, Onset: -1, Flags: 0 }] });
+    assert.equal(reports.at(-1).bpm, 0);
+  } finally { audio.dispose(); }
 });

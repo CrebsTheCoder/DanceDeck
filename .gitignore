@@ -2,9 +2,11 @@
 node_modules/
 /build-webview2/
 /build-native/
+/.build-native-*/
 /dist/
 /dist-release/
 /releases/
+/target/
 **/bin/
 **/obj/
 **/publish/

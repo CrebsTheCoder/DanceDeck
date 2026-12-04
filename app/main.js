@@ -1,15 +1,11 @@
 const { app, BrowserWindow, ipcMain, dialog, screen, Tray, Menu, shell } = require('./desktop-host');
-const { parseWorkshopPage } = require('./workshop');
-const { checkForUpdate } = require('./release-update');
-const { downloadWithSteam, uploadWithSteam } = require('./steam-client');
+const { callRust, callRustWithProgress, closeRust } = require('./rust-services');
 const { MediaCache } = require('./media-cache');
 const { NativeRenderer } = require('./native-renderer');
-const { restoreBounds } = require('./stage-bounds');
 const { AnimationSync } = require('./animation-sync');
 const { BeatMotion } = require('./beat-motion');
-const { readStartup, setStartup } = require('./startup-registry');
 const { MediaTools } = require('./media-tools');
-const { webmAlphaCodec } = require('./video-background');
+const { ffmpeg } = require('./media-binaries');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -42,7 +38,6 @@ ipcMain.handle('beat-enabled-set', async (event, enabled) => {
   if (!main || event.sender !== main.webContents || typeof enabled !== 'boolean') return;
   settings.beatSyncEnabled = enabled; await save(); return enabled;
 });
-ipcMain.handle('beat-arm', event => { if (main && event.sender === main.webContents) captureDeadline = Date.now() + 15000; });
 ipcMain.on('beat-update', (event, value) => {
   if (!main || event.sender !== main.webContents || !value || typeof value.enabled !== 'boolean') return;
   beatState = { enabled: value.enabled, bpm: Number.isFinite(value.bpm) && value.bpm >= 65 && value.bpm <= 180 ? value.bpm : 0, epoch: Number.isFinite(value.epoch) ? value.epoch : Date.now(), drive: Number.isFinite(value.drive) ? Math.max(.9, Math.min(2, value.drive)) : 1, rhythmActive: !!value.rhythmActive, learningBaseline: !!value.learningBaseline, updatedAt: Date.now(), ...BeatMotion.settings(value), ...BeatMotion.selection(value) };
@@ -58,8 +53,9 @@ const mediaTools = new MediaTools(
 const toolFiles = new Map();
 let toolPickerOpen = false;
 app.on('second-instance', (_, argv) => { if (!argv.includes('--startup') && main && !main.isDestroyed()) { main.show(); main.restore(); main.focus(); } });
-function startupOptions() { return { name: 'Dance Deck', path: process.env.DANCEDECK_DESKTOP_EXE || process.execPath, args: ['--startup'] }; }
-function startupState() { return readStartup(startupOptions()); }
+const startupScript = path.join(__dirname, 'startup-task.ps1');
+const startupExecutable = process.env.DANCEDECK_DESKTOP_EXE || process.execPath;
+function startupState() { return callRust('startup-get', startupScript, startupExecutable); }
 let startupUpdateChecked = false, releaseCheck;
 ipcMain.handle('app-updates', async (event, action, value) => {
   if (!main || event.sender !== main.webContents) return;
@@ -80,29 +76,19 @@ ipcMain.handle('app-updates', async (event, action, value) => {
         if (error.code !== 'ENOENT') throw error;
         return fs.readFile(path.join(__dirname, '..', 'package.json'), 'utf8');
       });
-    return checkForUpdate(JSON.parse(manifest).version, fetch);
+    return callRust('release-check', JSON.parse(manifest).version);
   })().finally(() => { releaseCheck = null; });
   const result = await releaseCheck;
   return action === 'startup' && settings.hideUpdatePrompt ? null : result;
 });
 ipcMain.handle('startup-get', () => startupState());
-ipcMain.handle('startup-set', async (_, enabled) => {
+ipcMain.handle('startup-set', (_, enabled) => {
   if (typeof enabled !== 'boolean') throw new Error('Invalid startup setting.');
-  await setStartup(startupOptions(), enabled);
-  const actual = await startupState();
-  if (actual !== enabled) throw new Error('Windows did not apply the startup change. Please try again.');
-  return actual;
+  return callRust('startup-set', startupScript, startupExecutable, enabled);
 });
 async function save() {
-  const json = JSON.stringify(settings, null, 2);
-  saveQueue = saveQueue.catch(() => {}).then(async () => {
-    await fs.mkdir(path.dirname(settingsPath), { recursive: true });
-    const temporary = settingsPath + '.next'; await fs.writeFile(temporary, json);
-    for (let attempt = 0; ; attempt++) {
-      try { await fs.rename(temporary, settingsPath); break; }
-      catch (error) { if (attempt >= 3 || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error; await new Promise(resolve => setTimeout(resolve, 100 * (attempt + 1))); }
-    }
-  });
+  const snapshot = structuredClone(settings);
+  saveQueue = saveQueue.catch(() => {}).then(() => callRust('profile-write', settingsPath, snapshot));
   await saveQueue;
 }
 function digest(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
@@ -111,9 +97,9 @@ async function fileHash(info) {
   if (cached?.size === info.size && cached?.mtime === info.mtime) return cached.hash;
   if (!hashJobs.has(stamp)) hashJobs.set(stamp, (async () => {
     try {
-      const hash = crypto.createHash('sha256');
-      for await (const chunk of require('node:fs').createReadStream(info.file)) hash.update(chunk);
-      const value = hash.digest('hex'); settings.fingerprints[info.key] = { size: info.size, mtime: info.mtime, hash: value }; indexDirty = true; return value;
+      const value = await callRust('asset-hash', info.file);
+      if (value !== null) { settings.fingerprints[info.key] = { size: info.size, mtime: info.mtime, hash: value }; indexDirty = true; }
+      return value;
     } catch { return null; }
     finally { hashJobs.delete(stamp); }
   })());
@@ -133,13 +119,14 @@ function isImported(info) {
 function displayName(id) { const file = assets.get(id); return settings.labels[id] || (file ? path.basename(file, path.extname(file)) : 'Animation'); }
 function preferences(id) { return { size: 260, fps: 0, opacity: 1, flipX: false, flipY: false, ...settings.animations?.[id] }; }
 async function indexFile(file) {
-  const canonical = await fs.realpath(file).catch(() => null); if (!canonical) return null;
-  const stat = await fs.stat(canonical).catch(() => null); if (!stat) return null;
-  const key = canonical.toLowerCase(), id = digest(key), legacyIds = [...new Set([digest(file), digest(canonical)])];
+  const asset = await callRust('asset-inspect', file);
+  return asset ? indexAsset(asset) : null;
+}
+async function indexAsset({ file: canonical, original, key, id, legacyIds, size, mtime, itemId, format }) {
   assets.set(id, canonical);
   const info = assetInfo.get(id) || {};
-  if (info.size !== stat.size || info.mtime !== stat.mtimeMs) delete info.hash;
-  Object.assign(info, { file: canonical, key, legacyIds, size: stat.size, mtime: stat.mtimeMs }); assetInfo.set(id, info);
+  if (info.size !== size || info.mtime !== mtime) delete info.hash;
+  Object.assign(info, { file: canonical, key, legacyIds, size, mtime }); assetInfo.set(id, info);
   if (settings.deletedContents.length) info.hash = await fileHash(info);
   for (const legacy of legacyIds) {
     if (legacy !== id && settings.animations[legacy] && !settings.animations[id]) { settings.animations[id] = settings.animations[legacy]; indexDirty = true; }
@@ -150,20 +137,11 @@ async function indexFile(file) {
       if (hash && !settings.deletedContents.includes(hash)) { settings.deletedContents.push(hash); indexDirty = true; }
     }
   }
-  const itemId = file.match(/[\\/]3474900[\\/](\d+)[\\/]/)?.[1];
-  return { id, name: displayName(id), format: path.extname(file).slice(1).toUpperCase(), url: pathToFileURL(file).href, fps: preferences(id).fps, itemId, subscribers: workshopMetadata.get(itemId)?.subscribers ?? null, source: itemId ? 'STEAM WORKSHOP' : 'YOUR FILES' };
+  return { id, name: displayName(id), format, url: pathToFileURL(original).href, fps: preferences(id).fps, itemId: itemId ?? undefined, subscribers: workshopMetadata.get(itemId)?.subscribers ?? null, source: itemId ? 'STEAM WORKSHOP' : 'YOUR FILES' };
 }
-async function scan(folder, depth = 0) {
-  if (depth > 5) return [];
-  const entries = await fs.readdir(folder, { withFileTypes: true }).catch(() => []);
+async function scan(folder) {
   const result = [];
-  for (const entry of entries) {
-    const file = path.join(folder, entry.name);
-    if (entry.isDirectory()) result.push(...await scan(file, depth + 1));
-    else if (entry.isFile() && formats.has(path.extname(file).toLowerCase())) {
-      const item = await indexFile(file); if (item) result.push(item);
-    }
-  }
+  for (const entry of await callRust('asset-scan', folder)) result.push(await indexAsset(entry));
   return result;
 }
 async function library() {
@@ -188,33 +166,25 @@ function controlState() {
   }).sort((a, b) => a.distance - b.distance);
   return { snapAlignment: settings.snapAlignment !== false, alignmentTargets, name: displayName(controlAssetId), format: path.extname(file).slice(1).toUpperCase(), size: live?.targetSize ?? pref.size, originalSize: live?.originalSize || 260, fps: animationSync.has(live) ? animationSync.fps : live?.fps ?? pref.fps, opacity: live?.characterOpacity ?? pref.opacity, locked: !!live?.locked, synced: animationSync.has(live), flipX: live ? !!live.flipX : pref.flipX, flipY: live ? !!live.flipY : pref.flipY, active: !!live };
 }
-async function getJSON(url, options) {
-  const response = await fetch(url, { ...options, signal: AbortSignal.timeout(15000) });
-  if (!response.ok) throw new Error(`Steam returned ${response.status}. Try again shortly.`);
-  return response.json();
+function rememberWorkshop(items) {
+  for (const item of items) workshopMetadata.set(item.id, item);
+  return items;
 }
 async function details(ids) {
-  const body = new URLSearchParams({ itemcount: String(ids.length) });
-  ids.forEach((id, i) => body.set(`publishedfileids[${i}]`, id));
-  const data = await getJSON('https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/', { method: 'POST', body: body.toString(), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-  return (data.response?.publishedfiledetails || []).filter(i => i.result === 1 && Number(i.consumer_app_id) === 3474900).map(i => {
-    const entry = { id: i.publishedfileid, title: i.title, preview: /^https:\/\//.test(i.preview_url || '') ? i.preview_url : '', subscribers: Number.isFinite(i.subscriptions) ? i.subscriptions : null, bytes: Number(i.file_size) || null };
-    workshopMetadata.set(entry.id, entry); return entry;
-  });
+  return rememberWorkshop(await callRust('workshop-details', ids));
 }
 app.whenReady().then(async () => {
   settingsPath = path.join(app.getPath('userData'), 'settings.json');
   mediaCache = new MediaCache(path.join(app.getPath('userData'), 'media-cache-v1'));
-  const nativeFfmpeg = require('ffmpeg-static');
   nativeRenderer = new NativeRenderer({
     executable: path.join(process.resourcesPath, 'native', 'DanceDeck.Renderer.exe'),
-    ffmpeg: nativeFfmpeg,
+    ffmpeg,
     toPixels: bounds => screen.dipToScreenRect(null, bounds),
     toDips: bounds => screen.screenToDipRect(null, { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height })
   });
   nativeRenderer.on('failure', message => { console.error('Character renderer failed:', message); if (main && !main.isDestroyed()) main.webContents.send('native-error', message); });
   mediaCache.onProgress = (file, progress) => { if (main && !main.isDestroyed()) main.webContents.send('prepare-progress', { id: digest(file.toLowerCase()), progress }); };
-  settings = JSON.parse(await fs.readFile(settingsPath, 'utf8').catch(() => fs.readFile(path.join(app.getPath('appData'), 'dance-deck', 'settings.json'), 'utf8').catch(() => '{"folders":[]}')));
+  settings = await callRust('profile-read', settingsPath, path.join(app.getPath('appData'), 'dance-deck', 'settings.json'));
   if (!Array.isArray(settings.folders)) settings.folders = [];
   settings.animations ||= {}; settings.hiddenAssets ||= [];
   nativeRenderer.snapEnabled = settings.snapAlignment !== false;
@@ -336,7 +306,7 @@ async function spawnDancer(id, restored) {
   const pref = { ...preferences(id), ...restored }, size = Math.max(80, Math.min(5000, pref.size));
   const bounds = { x: area.x + Math.max(12, area.width - size - 24 - dancers.size % 4 * 40), y: area.y + Math.max(12, area.height - size - 24), width: size, height: size };
   if (restored?.bounds) {
-    Object.assign(bounds, restoreBounds(restored.bounds, size, screen.getAllDisplays()));
+    Object.assign(bounds, await callRust('stage-restore-bounds', restored.bounds, size, screen.getAllDisplays()));
   }
   const token = crypto.randomUUID(), w = nativeRenderer.create(token, assets.get(id), bounds);
   Object.assign(w, { assetId: id, fps: pref.fps, targetSize: size, flipX: pref.flipX, flipY: pref.flipY, characterOpacity: pref.opacity });
@@ -347,7 +317,7 @@ async function spawnDancer(id, restored) {
   w.on('closed', () => { animationSync.remove(w); if (controlTarget === w && controlWindow && !controlWindow.isDestroyed()) controlWindow.close(); dancers.delete(token); changed(); if (!w.playbackFailed) saveStage().catch(() => {}); });
   try {
     if (main && !main.isDestroyed()) main.webContents.send('prepare-progress', { id, progress: .1 });
-    w.inputCodec = await webmAlphaCodec(assets.get(id));
+    w.inputCodec = await mediaCache.codec(assets.get(id));
     await w.open();
     if (removed(id)) { w.close(); throw new Error('Animation unavailable.'); }
     w.setOpacity(pref.opacity); w.webContents.send('fps', w.fps); w.webContents.send('flip', { x: !!pref.flipX, y: !!pref.flipY });
@@ -493,14 +463,9 @@ async function fetchWorkshop(options) {
     const items = JSON.parse(await fs.readFile(process.env.DANCEDECK_WORKSHOP_FIXTURE, 'utf8'));
     return { items: items.slice((page - 1) * 30, page * 30), page, total: items.length, hasMore: page * 30 < items.length };
   }
-  const url = new URL('https://steamcommunity.com/workshop/browse/');
-  url.search = new URLSearchParams({ appid: '3474900', searchtext: query, browsesort: sort === 'popular' ? 'trend' : 'mostrecent', section: 'readytouse', days: '-1', p: String(page), numperpage: '30', l: 'english' });
-  const response = await fetch(url.href, { signal: AbortSignal.timeout(15000) });
-  if (!response.ok) throw new Error('Steam Workshop is unavailable. Try opening it in Steam.');
-  const html = await response.text();
-  const { ids, total } = parseWorkshopPage(html);
-  if (!ids.length && /captcha|Access Denied/i.test(html)) throw new Error('Steam temporarily blocked the request. Try again shortly.');
-  return { items: ids.length ? await details(ids) : [], page, total, hasMore: total === null ? ids.length >= 30 : page * 30 < total };
+  const result = await callRust('workshop-browse', { query, page, sort });
+  rememberWorkshop(result.items);
+  return result;
 }
 ipcMain.handle('workshop-search', (event, input = {}) => {
   const options = workshopOptions(input), key = JSON.stringify(options);
@@ -579,11 +544,14 @@ ipcMain.handle('workshop-upload', async (event, action, input) => {
       preview = path.join(staging, path.basename(previewSource));
       await fs.copyFile(previewSource, preview);
     }
-    const result = await uploadWithSteam({
+    const result = await callRustWithProgress('steam-upload', ({ draftId, needsAgreement }) => {
+      draft.id = BigInt(draftId);
+      draft.needsAgreement = needsAgreement;
+    }, {
       folder, preview, title: title || undefined,
       description: updating && !description ? undefined : description,
       visibility,
-    }, draft);
+    }, draft.id?.toString(), draft.needsAgreement === true);
     workshopUpload.id = draft.id;
     workshopUpload.published = true;
     return result;
@@ -603,7 +571,7 @@ ipcMain.handle('download-item', async (event, id) => {
       if (!event.sender.isDestroyed()) event.sender.send('download-progress', { id, message });
     };
     onProgress('Connecting to your Steam client…');
-    const folder = await downloadWithSteam(id, onProgress);
+    const folder = await callRustWithProgress('steam-download', ({ message }) => onProgress(message), String(id));
     const root = path.dirname(folder);
     if (!settings.folders.includes(root)) { settings.folders.push(root); await save(); }
     const files = await scan(folder);
@@ -630,5 +598,5 @@ app.on('before-quit', event => {
   quitting = true;
   if (!quitFlushed) { event.preventDefault(); Promise.allSettled([saveQueue, mediaTools.stop()]).finally(() => { quitFlushed = true; app.quit(); }); }
 });
-app.on('will-quit', () => { nativeRenderer?.close(); clearInterval(layerTimer); tray?.destroy(); });
+app.on('will-quit', () => { closeRust(); nativeRenderer?.close(); clearInterval(layerTimer); tray?.destroy(); });
 app.on('window-all-closed', () => {});

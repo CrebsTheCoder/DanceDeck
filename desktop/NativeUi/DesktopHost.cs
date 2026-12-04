@@ -7,7 +7,6 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Microsoft.VisualBasic.FileIO;
-using NAudio.Wave;
 
 namespace DanceDeck.NativeUi;
 
@@ -21,7 +20,7 @@ internal sealed partial class DesktopHost(IClassicDesktopStyleApplicationLifetim
     readonly TaskCompletionSource exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
     Process? backend;
     TrayIcon? tray;
-    WasapiLoopbackCapture? capture;
+    BeatCapture? capture;
     nint job;
     int next;
     bool quitting, disposed;
@@ -36,16 +35,17 @@ internal sealed partial class DesktopHost(IClassicDesktopStyleApplicationLifetim
     internal void Start()
     {
         try {
-            string bin = Path.Combine(Root, "runtime", OperatingSystem.IsWindows() ? "node.exe" : "node");
-            var start = new ProcessStartInfo(File.Exists(bin) || OperatingSystem.IsWindows() ? bin : "node") {
+            string bin = Path.Combine(Root, "app", OperatingSystem.IsWindows() ? "dance-deck-backend.exe" : "dance-deck-backend");
+            if (!File.Exists(bin)) throw new FileNotFoundException("The Dance Deck Rust backend is missing.", bin);
+            var start = new ProcessStartInfo(bin) {
                 WorkingDirectory = Path.Combine(Root, "app"), UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
             };
-            start.ArgumentList.Add("--expose-gc");
-            start.ArgumentList.Add(Path.Combine(start.WorkingDirectory, "desktop-entry.cjs"));
             foreach (var arg in args) start.ArgumentList.Add(arg);
             start.Environment["DANCEDECK_DESKTOP_EXE"] = Environment.ProcessPath!;
+            start.Environment["SteamAppId"] = "3474900";
+            start.Environment["SteamGameId"] = "3474900";
             backend = new Process { StartInfo = start, EnableRaisingEvents = true };
             backend.OutputDataReceived += (_, e) => { if (e.Data is { } line) Dispatcher.UIThread.Post(() => _ = Handle(line)); };
             backend.ErrorDataReceived += (_, e) => { if (e.Data is { } line) Log(line); };
@@ -235,22 +235,23 @@ internal sealed partial class DesktopHost(IClassicDesktopStyleApplicationLifetim
 
     internal void SetAudio(bool enabled, int window)
     {
+        if (enabled && capture != null) return;
         var old = capture;
         capture = null;
-        old?.StopRecording(); old?.Dispose();
+        if (OperatingSystem.IsWindows()) old?.Dispose();
         Send(new { type = "native-audio", window, enabled });
         if (!enabled) return;
         if (!OperatingSystem.IsWindows()) throw new NotSupportedException("System audio capture currently requires Windows.");
         try {
-            var source = new WasapiLoopbackCapture(); capture = source;
-            var format = source.WaveFormat;
-            var standard = format is WaveFormatExtensible extended ? extended.ToStandardWaveFormat() : format;
-            if (standard.BitsPerSample != 32 || standard.Encoding != WaveFormatEncoding.IeeeFloat) throw new NotSupportedException("The output device does not supply float audio.");
-            source.DataAvailable += (_, e) => { if (ReferenceEquals(capture, source)) Send(new { type = "native-pcm", window, pcm = Convert.ToBase64String(e.Buffer, 0, e.BytesRecorded), rate = format.SampleRate, channels = format.Channels }); };
+            var source = new BeatCapture((at, reset, frames) => ReportBeat(window, at, reset, frames));
+            capture = source;
             source.RecordingStopped += (_, e) => { if (e.Exception != null) Dispatcher.UIThread.Post(() => { if (ReferenceEquals(capture, source)) { SetAudio(false, window); Library?.Status("Audio device disconnected. Toggle Beat Sync to reconnect."); } }); };
             source.StartRecording();
         } catch { SetAudio(false, window); throw; }
     }
+
+    void ReportBeat(int window, double at, bool reset, BeatEnvelope[] frames) =>
+        Send(new { type = "native-beat", window, at, reset, frames });
 
     internal async Task Quit()
     {
@@ -274,7 +275,8 @@ internal sealed partial class DesktopHost(IClassicDesktopStyleApplicationLifetim
         if (disposed) return;
         disposed = true;
         desktopTimer.Stop();
-        capture?.Dispose(); tray?.Dispose();
+        if (OperatingSystem.IsWindows()) capture?.Dispose();
+        tray?.Dispose();
         foreach (var signal in signals) signal.Dispose();
         if (backend is { HasExited: false }) backend.Kill(true);
         backend?.Dispose(); Platform.Release(job);
