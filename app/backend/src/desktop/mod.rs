@@ -42,6 +42,7 @@ pub struct Desktop {
     restoring: bool,
     restore_pending: bool,
     failed_stage: Vec<Value>,
+    slider_save_due: Option<Instant>,
     renderer_idle: Option<Instant>,
     next_raise: Instant,
     audio: Audio,
@@ -108,6 +109,7 @@ pub fn run(args: &[String]) -> Result<()> {
         restoring: false,
         restore_pending: false,
         failed_stage: Vec::new(),
+        slider_save_due: None,
         renderer_idle: None,
         next_raise: Instant::now(),
         audio: Audio::new(),
@@ -174,6 +176,9 @@ pub fn run(args: &[String]) -> Result<()> {
             Err(Timeout) => {}
         }
         app.tick();
+    }
+    if app.slider_save_due.is_some() {
+        app.flush_slider_settings();
     }
     media::stop();
     steam::stop();
@@ -256,6 +261,9 @@ impl Desktop {
 
     fn tick(&mut self) {
         let current = Instant::now();
+        if self.slider_save_due.is_some_and(|due| current >= due) {
+            self.flush_slider_settings();
+        }
         if current >= self.next_raise {
             self.next_raise = current + Duration::from_secs(1);
             self.raise();

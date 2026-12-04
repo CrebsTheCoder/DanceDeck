@@ -11,7 +11,7 @@ sealed class AnimationClock
         if (started) Position += Math.Max(0, now - last) * Rate;
         last = now; started = true;
     }
-    public void SetRate(double rate, double now) { Advance(now); Rate = Math.Max(.01, rate); }
+    public void SetRate(double rate, double now) { Advance(now); Rate = rate > 0 ? rate : 1; }
     public void Reset(double now, double position = 0) { last = now; Position = position; started = true; }
     public static double SkipLoops(double cursor, double position, double loop)
         => loop > 0 && position - cursor >= loop ? cursor + Math.Floor((position - cursor) / loop) * loop : cursor;
@@ -22,6 +22,8 @@ sealed class AnimationClock
         Require(Math.Abs(a.Position - 1.6) < 1e-9); // A two-second stall is retained.
         a.SetRate(1.6, 12); Require(Math.Abs(a.Position - 1.6) < 1e-9);
         a.Advance(13); Require(Math.Abs(a.Position - 3.2) < 1e-9);
+        a.SetRate(1.0 / 120, 13); a.Advance(14);
+        Require(Math.Abs(a.Position - (3.2 + 1.0 / 120)) < 1e-9);
         var b = new AnimationClock(); b.Reset(11); b.SetRate(.8, 11); b.Advance(13);
         Require(Math.Abs(b.Position - 1.6) < 1e-9 && a.Position != b.Position);
         var group = new AnimationClock(); group.Reset(10); group.SetRate(60 * .8, 10); group.Advance(12);

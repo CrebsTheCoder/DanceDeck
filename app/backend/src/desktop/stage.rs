@@ -6,7 +6,11 @@ use super::{
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{path::Path, sync::atomic::AtomicBool, time::Instant};
+use std::{
+    path::Path,
+    sync::atomic::AtomicBool,
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub struct Rect {
@@ -89,6 +93,13 @@ impl Desktop {
         if self.restoring {
             return Ok(());
         }
+        self.snapshot_stage();
+        self.library.save()?;
+        self.slider_save_due = None;
+        Ok(())
+    }
+
+    fn snapshot_stage(&mut self) {
         let stage = self
             .dancers
             .iter()
@@ -103,7 +114,13 @@ impl Desktop {
             .collect::<Vec<_>>();
         self.library.settings["stage"] = json!(stage);
         self.library.settings["animationClock"] = json!({"fps":self.timeline_fps});
-        self.library.save()
+    }
+
+    pub(super) fn flush_slider_settings(&mut self) {
+        if let Err(error) = self.save_stage() {
+            eprintln!("Could not save character settings: {error}");
+            self.slider_save_due = Some(Instant::now() + Duration::from_secs(1));
+        }
     }
 
     pub fn restore_stage(&mut self) -> Result<()> {
@@ -552,7 +569,12 @@ impl Desktop {
             _ => {}
         }
         self.library.settings["animations"][&controls.asset] = pref;
-        self.save_stage()?;
+        if matches!(action, "size" | "fps" | "opacity") && value.is_number() {
+            self.snapshot_stage();
+            self.slider_save_due = Some(Instant::now() + Duration::from_millis(200));
+        } else {
+            self.save_stage()?;
+        }
         Ok(self.control_state())
     }
 

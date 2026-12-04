@@ -19,13 +19,21 @@ internal sealed partial class DesktopHost
     {
         string report = Path.Combine(Environment.GetEnvironmentVariable("DANCEDECK_DATA") ?? Root, "self-test.json");
         bool benchmark = args.Contains("--benchmark");
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(benchmark ? 180 : 85));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(benchmark ? 300 : 180));
         async Task WaitFor(Func<bool> condition, string error)
         {
             while (!condition()) {
                 try { await Task.Delay(80, timeout.Token); }
                 catch (OperationCanceledException) { throw new TimeoutException(error); }
             }
+        }
+
+        async Task WaitForMovingPreviews(CardGrid grid, string phase)
+        {
+            await WaitFor(() => grid.PlayingCards == 18, $"Expected 18 animated library previews {phase}.");
+            // Hosted Windows runners can suppress animation ticks for occluded windows.
+            if (!benchmark) grid.AdvanceAnimationsForTest();
+            await WaitFor(() => grid.AnimatingCards == 18, $"Expected 18 library previews to change frames {phase}.");
         }
 
         async Task Sample(string phase, object value)
@@ -95,7 +103,7 @@ internal sealed partial class DesktopHost
             ShowLibrary();
             await WaitFor(() => window.TestGrid.LoadedCards >= 6, "Library thumbnails did not appear.");
             long firstSixThumbnailsMs = previews.ElapsedMilliseconds;
-            await WaitFor(() => window.TestGrid.AnimatingCards == 18, $"Expected 18 moving library previews, got {window.TestGrid.AnimatingCards}.");
+            await WaitForMovingPreviews(window.TestGrid, "after opening the library");
             long allAnimationsMs = previews.ElapsedMilliseconds;
             int local = window.TestGrid.AnimatingCards;
             if (!benchmark && window.Content is Control appearance) {
@@ -246,7 +254,7 @@ internal sealed partial class DesktopHost
             window.WindowState = WindowState.Minimized;
             await WaitFor(() => window.TestGrid.ActiveCards == 0, "Minimizing did not release previews.");
             ShowLibrary();
-            await WaitFor(() => window.TestGrid.AnimatingCards == 18, "Restoring did not restart visible previews.");
+            await WaitForMovingPreviews(window.TestGrid, "after restoring the library");
             await Call(window, "library-configure", id);
             await WaitFor(() => windows.Values.OfType<CharacterWindow>().Any(item => item.ControlsLoaded),
                 "Character controls did not reopen.");

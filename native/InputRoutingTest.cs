@@ -43,7 +43,7 @@ static class InputRoutingTest
             dancer.Show(); while (Sdl.SDL_PollEvent(out _)) { }
             Host.Dancers.Add(dancer.Id, dancer);
             void Check(bool locked, nint expected, string label, uint expectedPixel) {
-                dancer.SetLocked(locked); dancer.UpdateInterest(point.x, point.y);
+                dancer.SetLocked(locked);
                 dancer.Tick(Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
                 nint found = Win.WindowFromPoint(point);
                 if (found != expected) throw new Exception($"{label}: expected {expected}, received {found}; style {Win.GetWindowLongPtrW(dancer.Hwnd, -20):X}.");
@@ -52,14 +52,20 @@ static class InputRoutingTest
                 Console.WriteLine(label + " passed.");
             }
             Check(false, dancer.Hwnd, "Unlocked opaque pixel captures input", 0xff);
-            for (int i = 0; i < 20; i++) {
-                dancer.UpdateInterest(50, 50);
-                if (Win.WindowFromPoint(point) != target || Pixel() != 0xff) throw new Exception("Moving off the character replaced its visible layer.");
-                dancer.UpdateInterest(point.x, point.y);
-                if (Win.WindowFromPoint(point) != dancer.Hwnd || Pixel() != 0xff) throw new Exception("Hovering replaced the visible layer before the next frame.");
-                if ((Win.GetWindowLongPtrW(dancer.Hwnd, -20).ToInt64() & 0x80000) == 0) throw new Exception("Hover removed the layered surface.");
+            // Resolve and deliver the click before any hover update, button-up,
+            // or new animation frame. The test leaves the hardware cursor alone.
+            using (var output = new StringWriter()) {
+                var console = Console.Out;
+                try {
+                    Console.SetOut(output);
+                    Win.SendMessageW(Win.WindowFromPoint(point), 0x204, new nint(2), new nint(79 | (79 << 16)));
+                } finally { Console.SetOut(console); }
+                using var menu = JsonDocument.Parse(output.ToString());
+                if (menu.RootElement.GetProperty("type").GetString() != "menu"
+                    || menu.RootElement.GetProperty("id").GetString() != dancer.Id)
+                    throw new Exception("The spawned character did not open its menu on right-click.");
             }
-            Console.WriteLine("Twenty hover entry and exit transitions preserved the displayed pixel without drawing a frame.");
+            Console.WriteLine("An unlocked character opens its menu on the first right-click.");
             Check(true, target, "Locked overlay passes input to another process without changing its image", 0xff);
             void Paint(bool blue) {
                 var current = dancer.Current!;

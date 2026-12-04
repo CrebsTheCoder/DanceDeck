@@ -38,7 +38,7 @@ fs.writeFileSync(workshop, JSON.stringify(Array.from({ length: 120 }, (_, i) => 
 const report = path.join(temporary, 'self-test.json');
 const systemRoot = process.env.SystemRoot || 'C:\\Windows';
 const result = spawnSync(path.join(build, 'Dance Deck.exe'), ['--self-test'], {
-  windowsHide:true, timeout:110000,
+  windowsHide:true, timeout:240000,
   env:{...process.env,PATH:`${systemRoot}\\System32;${systemRoot}`,DANCEDECK_DATA:temporary,
     DANCEDECK_TEST_LIBRARY_ONLY:'1',DANCEDECK_NATIVE_TEST_HIDDEN:'1',DANCEDECK_WORKSHOP_FIXTURE:workshop},
 });

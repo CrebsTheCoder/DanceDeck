@@ -2,11 +2,14 @@ name: Windows release
 
 on:
   push:
+    branches:
+      - dev
+      - main
     tags:
       - '**'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -62,6 +65,9 @@ jobs:
           & ./native/publish/DanceDeck.Renderer.exe --self-test
           if ($LASTEXITCODE -ne 0) { throw 'Native self-test failed.' }
 
+      - name: Test native FPS and animation sync
+        run: node native/sync-regression.cjs
+
       - name: Install NSIS
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}/NSIS/makensis.exe")) {
@@ -89,6 +95,7 @@ jobs:
             Set-Content -LiteralPath releases/SHA256SUMS.txt
 
       - name: Save release downloads
+        if: github.ref_type == 'tag'
         uses: actions/upload-artifact@v7
         with:
           name: Dance-Deck-Windows-x64
@@ -96,7 +103,23 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  publish:
+    name: Publish GitHub release
+    needs: windows
+    if: github.ref_type == 'tag'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download validated release assets
+        uses: actions/download-artifact@v8
+        with:
+          name: Dance-Deck-Windows-x64
+          path: releases
+
       - name: Publish GitHub release
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

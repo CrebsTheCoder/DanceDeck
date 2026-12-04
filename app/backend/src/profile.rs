@@ -23,9 +23,7 @@ pub fn write(target: &Path, settings: &Value) -> Result<()> {
     temporary.push(".next");
     let mut file = fs::File::create(&temporary)?;
     serde_json::to_writer_pretty(&mut file, settings)?;
-    // Settings are also saved during live slider changes. Forcing a disk
-    // flush on each update stalls the UI; close the completed temporary file
-    // before the atomic rename and let the OS flush its write cache normally.
+    // Close the completed temporary file before atomically replacing the profile.
     file.flush()?;
     drop(file);
     for attempt in 0..3 {

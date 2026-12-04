@@ -32,7 +32,7 @@ internal sealed class CharacterWindow : NativeWindow
     internal bool ControlsLoaded { get; private set; }
     internal JsonElement State => state;
     internal int ActionVersion => actionVersion;
-    internal bool HasPendingActions => pendingActions > 0;
+    internal bool HasPendingActions => pendingActions > 0 || flushingSliders;
 
     public CharacterWindow(DesktopHost host, int id, JsonElement options) : base(host, id, options, false)
     {
@@ -302,7 +302,7 @@ internal sealed class CharacterWindow : NativeWindow
 
     internal override void Receive(string channel, JsonElement value)
     {
-        if (channel == "controls-state" && pendingActions == 0) Paint(value);
+        if (channel == "controls-state" && !HasPendingActions) Paint(value);
     }
 
     void Paint(JsonElement value)
@@ -362,6 +362,7 @@ internal sealed class CharacterWindow : NativeWindow
                 var (action, value) = queuedSliderValues.First();
                 queuedSliderValues.Remove(action);
                 await SendChange(action, value);
+                if (queuedSliderValues.Count > 0) await Task.Delay(16);
             }
         } finally {
             flushingSliders = false;
@@ -373,6 +374,7 @@ internal sealed class CharacterWindow : NativeWindow
     {
         if ((action is "size" or "fps" or "opacity") && value is double sliderValue) {
             QueueSliderChange(action, sliderValue);
+            await sliderFlush;
             return;
         }
         await FlushSliderChanges();
@@ -386,7 +388,10 @@ internal sealed class CharacterWindow : NativeWindow
         pendingActions++;
         try {
             var result = await Call("controls-action", action, value);
-            if (version == actionVersion) { Paint(result); status.Text = ""; }
+            if (version == actionVersion) {
+                if (queuedSliderValues.Count == 0) Paint(result);
+                status.Text = "";
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception error) { if (version == actionVersion) status.Text = error.Message; }
